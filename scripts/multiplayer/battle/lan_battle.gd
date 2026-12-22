@@ -13,6 +13,8 @@ const LOAD_TIMEOUT := 20.0
 @onready var _room: LanRoom = $"../Room"
 ## 操作与显示界面，不参与伤害和胜负计算。
 @onready var _hud: LanBattleHUD = $HUD/BattleHUD
+## 开局选卡时暂时挂在操作层，锁定后销毁。
+var _picker: LanLoadoutPanel
 ## 此局的前院实例，客机只有地形和展示角色。
 var _field: LanFrontField
 ## 主机使用的战斗规则，客机只读取卡组参数。
@@ -31,19 +33,75 @@ var _frame := 0
 var _request_number := 0
 
 
-## 先装载草坪和操作层。房主等待客机确认，避免玩家还未入场就开始计时。
+## 双方独立选卡，只有本机确认后的编号发给房主，尚未确认的草稿不出本机。
 func _ready() -> void:
-	# 房主从本局不可变参数副本取值，客机使用握手通过的本地参数。
+	# 房主从本局参数副本取值，客机使用握手通过的本地参数。
 	var config := _room.mode_config as ClassicDefenseConfig
 	if _room.is_host:
 		config = (_room.active_match as ClassicDefenseMode).get_config()
 	_rules = LanDefenseRules.new(config)
+	_hud.hide()
+	_hud.set_process_input(false)
+	_picker = LanLoadoutPanel.new()
+	$HUD.add_child(_picker)
+	_picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_picker.submitted.connect(_submit_mine)
+	_picker.leave.connect(_room.leave_room, CONNECT_DEFERRED)
+	_picker.setup(_rules, multiplayer.get_unique_id() == _room.plant_id)
+
+
+## 提交本人所有 [param pages]，主机也按同一规则校验，不在客户端自行锁定成功。
+func _submit_mine(pages: Array) -> void:
 	if _room.is_host:
-		# 锁定阵容失败时不生成不完整的战场。
-		var error := _rules.lock_decks(_room.active_match)
-		if not error.is_empty():
-			_room.leave_room.call_deferred(error)
-			return
+		_accept_deck(LanRoom.HOST_ID, pages)
+	else:
+		_offer.rpc_id(LanRoom.HOST_ID, pages)
+
+
+## 只接受房间内客机发送的完整 [param pages]，拒绝在进入草坪后换卡。
+@rpc("any_peer", "call_remote", "reliable")
+func _offer(pages: Array) -> void:
+	if _room.is_host and _field == null and _room.guest_id == multiplayer.get_remote_sender_id():
+		_accept_deck(_room.guest_id, pages)
+
+
+## 主机校验 [param sender] 的 [param pages]，双方均就绪才开始加载计时。
+func _accept_deck(sender: int, pages: Array) -> void:
+	# 已锁定的席位不能通过重复请求重新编辑阵容。
+	if _room.active_match.has_loadout(_room.active_match.get_faction(sender)):
+		return
+	# 反馈先于开始信号发出，客机可按可靠消息顺序保存已确认的本机手牌。
+	var reason := _rules.submit(_room.active_match, sender, pages)
+	if sender == LanRoom.HOST_ID:
+		_picker.respond(reason)
+	else:
+		_answer.rpc_id(sender, reason)
+	if _room.active_match.is_ready():
+		_enter_field()
+		_begin_loading.rpc_id(_room.guest_id)
+
+
+## 主机以 [param reason] 返回选卡结果。被拒绝时原页选择保留，可继续调整。
+@rpc("authority", "call_remote", "reliable")
+func _answer(reason: String) -> void:
+	if is_instance_valid(_picker):
+		_picker.respond(reason)
+
+
+## 双方阵容都已锁定，客机收到房主命令后才进入前院。
+@rpc("authority", "call_remote", "reliable")
+func _begin_loading() -> void:
+	if _field == null:
+		_enter_field()
+
+
+## 进入前院前保存本机手牌并移除选卡界面，两端都就绪后才开始计时。
+func _enter_field() -> void:
+	_rules.remember(_picker.plants, _picker.pages)
+	_picker.hide()
+	_picker.queue_free()
+	_hud.show()
+	_hud.set_process_input(true)
 	_field = FIELD_SCENE.instantiate()
 	_field.authoritative = _room.is_host
 	if _room.is_host:
@@ -65,7 +123,7 @@ func _ready() -> void:
 ## 只接受已入房客机的一次加载确认，重复消息不会重启计时。
 @rpc("any_peer", "call_remote", "reliable")
 func _loaded() -> void:
-	if not _room.is_host or _running or _ended or multiplayer.get_remote_sender_id() != _room.guest_id:
+	if not _room.is_host or _field == null or _running or _ended or multiplayer.get_remote_sender_id() != _room.guest_id:
 		return
 	_running = true
 	_rules.start(_field)
@@ -74,7 +132,7 @@ func _loaded() -> void:
 
 ## 主机按物理帧推进 [param delta] 秒，客机仅平滑位置。终局及阶段变化立即可靠发布。
 func _physics_process(delta: float) -> void:
-	if _ended:
+	if _ended or _field == null:
 		return
 	if not _running:
 		_wait -= delta
@@ -125,6 +183,8 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 	match action:
 		LanBattleHUD.Action.Collect:
 			reason = _rules.collect(sender, _sync.find_sun(id))
+		LanBattleHUD.Action.Shovel:
+			reason = _rules.shovel(sender, target)
 		LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy:
 			reason = _rules.play_card(sender, action == LanBattleHUD.Action.Plant, id, target, wave)
 	if reason.is_empty():

@@ -8,7 +8,14 @@ signal command(action: int, id: int, target: Vector2i, wave: int)
 signal leave
 
 ## 战斗操作类型，阵营权限由房主独立校验。
-enum Action { Plant, Deploy, Collect }
+enum Action { Plant, Deploy, Collect, Shovel }
+
+## 独立于角色槽位的铲子按钮和单机图标。
+const SHOVEL := Rect2(657, 7, 57, 60)
+## 仅作视觉提示，实际铲除由主机执行。
+const SHOVEL_ICON := preload("res://assets/image/ui/ui_card/Shovel.png")
+## 铲子手持状态的特殊下标，不与任何卡槽共用。
+const TOOL := -2
 
 ## 沿用大厅字体，数字与中文使用相同的度量。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
@@ -97,7 +104,7 @@ func _finished() -> bool:
 ## 返回 [param index] 对应的逻辑区域，超过十张时压缩间距。
 func _slot(index: int) -> Rect2:
 	# 卡槽区右侧保留波次、计时和退出操作。
-	var step := minf(66.0, 604.0 / maxi(1, _cards.size()))
+	var step := minf(66.0, (544.0 if _plants else 604.0) / maxi(1, _cards.size()))
 	return Rect2(CARDS_X + step * index, 5, step - 4, 65)
 
 
@@ -112,12 +119,15 @@ func _select(index: int) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
-			if _selected >= 0 and not _finished():
+			if _selected != -1 and not _finished():
 				_selected = -1
 			elif _finished():
 				leave.emit()
 			else:
 				_confirm_exit = not _confirm_exit
+			queue_redraw()
+		elif event.keycode == KEY_S and _plants and not _confirm_exit and not _finished():
+			_selected = -1 if _selected == TOOL else TOOL
 			queue_redraw()
 		elif event.keycode >= KEY_0 and event.keycode <= KEY_9:
 			_select(9 if event.keycode == KEY_0 else event.keycode - KEY_1)
@@ -162,6 +172,11 @@ func _click(point: Vector2) -> void:
 			_select(index)
 			return
 	if _plants:
+		if SHOVEL.has_point(point):
+			_selected = -1 if _selected == TOOL else TOOL
+			SoundManager.play_other_SFX("shovel")
+			queue_redraw()
+			return
 		# 从后向前选择最上层的阳光，同一编号只能在主机结算一次。
 		for offset: int in range(_entities.size() - LanFieldSync.Slot.SIZE, -1, -LanFieldSync.Slot.SIZE):
 			if _entities[offset + LanFieldSync.Slot.KIND] != LanFieldSync.Kind.Sunlight:
@@ -169,11 +184,16 @@ func _click(point: Vector2) -> void:
 			if _entity_position(offset).distance_to(point) <= 38.0:
 				command.emit(Action.Collect, _entities[offset + LanFieldSync.Slot.ID], Vector2i.ZERO, _state.wave)
 				return
-	if _selected < 0 or point.y < 75:
+	if _selected == -1 or point.y < 75:
 		return
 	# 植物需要具体格子，僵尸只取行。
 	var target := _field.hit_cell(point, not _plants)
 	if target.x >= 0:
+		if _selected == TOOL:
+			_selected = -1
+			command.emit(Action.Shovel, 0, target, _state.wave)
+			queue_redraw()
+			return
 		# 发送前收起卡片，以免同步返回的结果又改变选中下标。
 		var id := _cards[_selected].content_id
 		_selected = -1
@@ -195,7 +215,7 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 
 ## 绘制当前可操作的格子或整行，以及受伤单位的剩余耐久。
 func _draw_field() -> void:
-	if _selected >= 0 and not _finished():
+	if _selected != -1 and not _finished():
 		# 悬停时以同一套命中逻辑显示将要操作的格子或整行。
 		var target := _field.hit_cell(get_local_mouse_position(), not _plants)
 		if target.x >= 0:
@@ -257,6 +277,9 @@ func _draw() -> void:
 		# 按玩家实际出战顺序显示卡牌。
 		for index: int in range(_cards.size()):
 			_draw_card(index)
+		if _plants:
+			draw_rect(SHOVEL, GOLD if _selected == TOOL else Color("#926e45"))
+			draw_texture_rect(SHOVEL_ICON, SHOVEL.grow(-4), false)
 		# 展示当前波次、阶段和倒计时，清场不显示虚假的秒数。
 		var clock := "  %d秒" % ceili(_state.seconds) if _state.seconds > 0.0 else ""
 		_label(Rect2(722, 5, 242, 32), "第 %d/%d 波   %s%s" % [_state.wave + 1, _rules.config.waves.size(), PHASE_NAMES[_state.phase], clock], 19, GOLD)

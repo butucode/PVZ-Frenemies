@@ -11,11 +11,14 @@ enum Phase {
 	Finished, ## 已锁定结果。
 }
 
-## 基础对战暂用固定候选顺序，实际出战仍受房间卡池和卡槽限制。
+## 已接入前院基础战斗及客机镜像的植物，实际候选由房间配置限定。
 const PLANTS := [
 	CharacterRegistry.PlantType.P001PeaShooterSingle,
 	CharacterRegistry.PlantType.P002SunFlower,
 	CharacterRegistry.PlantType.P004WallNut,
+	CharacterRegistry.PlantType.P008PeaShooterDouble,
+	CharacterRegistry.PlantType.P019ThreePeater,
+	CharacterRegistry.PlantType.P024TallNut,
 ]
 ## 仅启用已支持同步的普通行进兵种，后两波按配置解锁铁桶。
 const ZOMBIES := [
@@ -28,6 +31,8 @@ const ZOMBIES := [
 var config: ClassicDefenseConfig
 ## 玩家身份的唯一来源，客机没有本对象的裁决权。
 var _mode: BattleModeBase
+## 本机已确认的卡组副本，只供显示，房主校验操作时始终读取对局内的原始阵容。
+var _local_decks: Array[Array] = []
 ## 由主机驱动的场景，实际生成成功才结算资源。
 var _field: LanFrontField
 ## 当前阶段，主机在双方进入前院后开始计时。
@@ -58,38 +63,64 @@ func _init(settings: ClassicDefenseConfig) -> void:
 	quota = config.waves[0].quota
 
 
-## 返回 [param plants] 指定阵营的基础卡组。僵尸按零基 [param wave_index] 取卡，越界返回空数组。
-func deck(plants: bool, wave_index: int) -> Array[ResourceCardReference]:
-	# 卡组只复制身份，费用和冷却不写入卡片模板。
-	var cards: Array[ResourceCardReference] = []
+## 生成 [param plants] 阵营零基 [param wave_index] 的可选阵容，只列出已实现同步且在规则池内的角色。
+func pool(plants: bool, wave_index: int) -> PackedInt32Array:
+	# 模板顺序固定，个别配置可缩小候选池。
+	var result := PackedInt32Array()
 	if plants:
-		# 防守方整局使用同一套植物。
-		for plant_type: int in PLANTS:
-			if config.plant_pool.has(plant_type) and cards.size() < config.plant_slots:
-				cards.append(ResourceCardReference.create(ResourceCardReference.CardType.Plant, plant_type))
+		# 从配置读取植物显示顺序，整局只选择一次。
+		for id: int in config.plant_pool:
+			if PLANTS.has(id):
+				result.append(id)
 	elif wave_index >= 0 and wave_index < config.waves.size():
-		# 本波卡池决定实际可投放的兵种。
-		var settings := config.waves[wave_index]
-		# 只携带已开放的基础僵尸。
-		for zombie_type: int in ZOMBIES:
-			if settings.get_rule(zombie_type) != null and cards.size() < settings.card_slots:
-				cards.append(ResourceCardReference.create(ResourceCardReference.CardType.Zombie, zombie_type))
-	return cards
+		# 每波的强力兵种和次数限制由配置决定。
+		for rule: ZombieDeploymentRule in config.waves[wave_index].candidates:
+			if ZOMBIES.has(rule.zombie_type):
+				result.append(rule.zombie_type)
+	return result
 
 
-## 房主在 [param mode] 中一次锁定双方全部基础卡组，失败返回原因，成功返回空字符串。
-func lock_decks(mode: BattleModeBase) -> String:
+## [param plants] 为本机阵营，[param choices] 为各页按选择顺序排列的整数编号。
+## 依据本地卡池还原引用，非法结构返回空数组，不接受远端资源或脚本。
+func decode(plants: bool, choices: Array) -> Array[Array]:
+	# 每套阵容独立校验，拒绝空页、错页及超过卡槽的超长数组。
+	var result: Array[Array] = []
+	if choices.size() != (1 if plants else config.waves.size()):
+		return []
+	# 卡组页号与波次下标一致，植物只有第 0 页。
+	for page: int in range(choices.size()):
+		# 复制卡牌身份，不能使用未启用的角色。
+		var cards: Array[ResourceCardReference] = []
+		var allowed := pool(plants, page) # 对应候选池。
+		if not choices[page] is PackedInt32Array or choices[page].size() > allowed.size():
+			return []
+		# 角色编号只由已确认阵营解释。
+		for id: int in choices[page]:
+			if not allowed.has(id):
+				return []
+			cards.append(ResourceCardReference.create(ResourceCardReference.CardType.Plant if plants else ResourceCardReference.CardType.Zombie, id))
+		result.append(cards)
+	return result
+
+
+## 主机依据 [param mode] 中的真实身份 [param player_id] 校验并一次锁定 [param choices]。返回空字符串表示成功。
+func submit(mode: BattleModeBase, player_id: int, choices: Array) -> String:
 	_mode = mode
-	# 使用对局层的统一身份、卡池和数量校验，与后续手选卡组共用入口。
-	var error := mode.submit_loadout(mode.get_player_id(BattleModeBase.Faction.Plant), [deck(true, 0)])
-	if not error.is_empty():
-		return error
-	# 僵尸方开局一次性提交全部波次。
-	var decks: Array[Array] = []
-	# 卡组下标与波次资源一一对应。
-	for index: int in range(config.waves.size()):
-		decks.append(deck(false, index))
-	return mode.submit_loadout(mode.get_player_id(BattleModeBase.Faction.Zombie), decks)
+	# 连接身份决定卡牌类型，不接受客机自行声明的阵营。
+	var decks := decode(mode.get_faction(player_id) == BattleModeBase.Faction.Plant, choices)
+	if decks.is_empty():
+		return "阵容不在本局开放范围内"
+	return mode.submit_loadout(player_id, decks)
+
+
+## 仅缓存本人已确认的 [param choices]，用于切波展示。阵营 [param plants] 来自房间抽签。
+func remember(plants: bool, choices: Array) -> void:
+	_local_decks = decode(plants, choices)
+
+
+## 从已确认的本地手牌读取 [param plants] 阵营在 [param wave_index] 的卡槽，植物跨波不换牌。
+func deck(plants: bool, wave_index: int) -> Array[ResourceCardReference]:
+	return _local_decks[0 if plants else wave_index]
 
 
 ## 双端加载完毕后将 [param field] 绑定为主机战场并启动战斗。
@@ -168,6 +199,25 @@ func _plant(id: CharacterRegistry.PlantType, target: Vector2i) -> String:
 		return "这里不能种植"
 	sun -= cost
 	plant_cd[id] = float(info[CharacterRegistry.PlantInfoAttribute.CoolTime])
+	return ""
+
+
+## 只允许防守方 [param player_id] 铲除 [param target] 处的普通植物，不返还阳光或重置冷却。
+## 成功返回空字符串，重复、空格或越权操作返回原因。
+func shovel(player_id: int, target: Vector2i) -> String:
+	if phase == Phase.Finished or _mode.get_faction(player_id) != BattleModeBase.Faction.Plant:
+		return "当前不能使用铲子"
+	if not _field.valid_cell(target):
+		return "请选择草坪内的格子"
+	# 从主机当前格子读取植株，避免使用已经离场的对象。
+	var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y]
+	if not is_instance_valid(cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]):
+		return "这里没有植物"
+	# 复用单机铲除入口，取消亡语。
+	var plant: Plant000Base = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]
+	if plant.is_death or plant.is_queued_for_deletion():
+		return "植物已经消失"
+	plant.be_shovel_kill()
 	return ""
 
 

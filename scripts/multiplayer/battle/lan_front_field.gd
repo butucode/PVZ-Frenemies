@@ -28,7 +28,6 @@ func _ready() -> void:
 	EventBus.unsubscribe("create_coin", drop_item_manager.dim_coin.create_coin)
 	EventBus.unsubscribe("create_garden_plant", drop_item_manager.dim_garden_plant.create_garden_plant)
 	if not authoritative:
-		background_manager.home.disable_home()
 		return
 	EventBus.subscribe("zombie_go_home", _on_breach)
 	suns.child_entered_tree.connect(_prepare_sun)
