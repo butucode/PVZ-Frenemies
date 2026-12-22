@@ -12,10 +12,10 @@ const bullet_upgrade_data = {
 	BulletRegistry.BulletType.Bullet002PeaSnow: BulletRegistry.BulletType.Bullet001Pea,
 }
 
+## 绑定实际所属战场的子弹容器，兼容单机场景根和嵌入大厅的前院。
 func ready_norm() -> void:
 	super()
-	var main_game:MainGameManager = get_tree().current_scene
-	bullets = main_game.bullets
+	bullets = Global.main_game.bullets
 
 ## 子弹进入升级区域
 func _on_area_2d_up_bullet_area_entered(area: Area2D) -> void:

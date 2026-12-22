@@ -15,19 +15,30 @@ enum Phase {
 const PLANTS := [
 	CharacterRegistry.PlantType.P001PeaShooterSingle,
 	CharacterRegistry.PlantType.P002SunFlower,
+	CharacterRegistry.PlantType.P003CherryBomb,
 	CharacterRegistry.PlantType.P004WallNut,
+	CharacterRegistry.PlantType.P005PotatoMine,
+	CharacterRegistry.PlantType.P006SnowPea,
+	CharacterRegistry.PlantType.P007Chomper,
 	CharacterRegistry.PlantType.P008PeaShooterDouble,
+	CharacterRegistry.PlantType.P018Squash,
 	CharacterRegistry.PlantType.P019ThreePeater,
+	CharacterRegistry.PlantType.P021Jalapeno,
+	CharacterRegistry.PlantType.P022Caltrop,
+	CharacterRegistry.PlantType.P023TorchWood,
 	CharacterRegistry.PlantType.P024TallNut,
 ]
 ## 各波从这些已支持同步的兵种中开放配置指定的部分。
 const ZOMBIES := [
 	CharacterRegistry.ZombieType.Z001Norm,
 	CharacterRegistry.ZombieType.Z003Cone,
+	CharacterRegistry.ZombieType.Z004PoleVaulter,
 	CharacterRegistry.ZombieType.Z005Bucket,
 	CharacterRegistry.ZombieType.Z006Paper,
 	CharacterRegistry.ZombieType.Z007ScreenDoor,
 	CharacterRegistry.ZombieType.Z008Football,
+	CharacterRegistry.ZombieType.Z022Ladder,
+	CharacterRegistry.ZombieType.Z024Gargantuar,
 ]
 
 ## 本局独立配置，规则运行期间不写回资源。

@@ -13,16 +13,30 @@ enum Slot {
 	HP, ## 当前总耐久。
 	MAX_HP, ## 满耐久。
 	ARMOR, ## 头盔等一类护具耐久。
-	ACTION, ## 僵尸啃食或小推车已启动。
+	ACTION, ## 角色动作位或小推车启动标记。
 	SHIELD, ## 报纸、铁栅门等二类护具耐久。
 	SIZE, ## 每条记录占用的整数个数。
 }
 
 ## 各种类只允许使用本地预先确定的视觉资源。
-enum Kind { Plant, Zombie, Pea, Sunlight, Mower }
+enum Kind { Plant, Zombie, Pea, Sunlight, Mower, PlacedLadder }
+
+## 同一角色同时出现的动作标记；特殊动作按角色类型解释。
+enum Motion {
+	Attack = 1, ## 近战啃食、射击、咬合或地刺攻击。
+	Skill = 2, ## 跳跃、投掷、搭梯、咀嚼或土豆雷就绪。
+	Changed = 4, ## 梯子失去、小鬼离身、倭瓜朝右或报纸掉落。
+	Slow = 8, ## 当前处于寒冰减速状态。
+}
 
 ## 基础豌豆的视觉纹理，客机无需创建能触发碰撞的子弹。
 const PEA_TEXTURE := preload("res://assets/image/projectile/ProjectilePea.png")
+## 寒冰射手的弹丸贴图。
+const ICE_PEA := preload("res://assets/image/projectile/ProjectileSnowPea.png")
+## 火炬树桩升级普通豌豆后的弹丸贴图。
+const FIRE_PEA := preload("res://assets/reanim/FirePea.png")
+## 已搭好的梯子，客机只画静态纹理，不启用爬梯碰撞。
+const LADDER_TEXTURE := preload("res://assets/reanim/Zombie_ladder_5.png")
 ## 小推车在客机只显示车身和动画。
 const MOWER_SCENE := preload("res://scenes/item/game_scenes_item/lawn_mover/lawn_mower.tscn")
 ## 主机场景对象上的局内标识，随本局实例销毁。
@@ -38,6 +52,8 @@ var _suns: Dictionary[int, Sun] = {}
 var _views: Dictionary[int, Node2D] = {}
 ## 客机上一帧位置更新后的目标点，平滑显示连续移动的对象。
 var _targets: Dictionary[int, Vector2] = {}
+## 按原动画库缓存去掉方法调用轨道的展示副本，释放本局时一起清除。
+var _visual_libraries: Dictionary[AnimationLibrary, AnimationLibrary] = {}
 
 
 ## [param field] 为本机当前场地，双方使用相同的世界坐标系。
@@ -68,13 +84,15 @@ func capture() -> PackedInt32Array:
 	for row: Array in _field.plant_cell_manager.all_plant_cells:
 		# 已被吃掉的植物引用可能尚未从格子中清除。
 		for cell: PlantCell in row:
+			if is_instance_valid(cell.ladder) and not cell.ladder.is_queued_for_deletion():
+				_append(data, cell.ladder, Kind.PlacedLadder, 0, cell.ladder.lane)
 			if not is_instance_valid(cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]):
 				continue
 			# 普通层有效植株。
 			var plant: Plant000Base = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]
 			if is_instance_valid(plant) and not plant.is_death and not plant.is_queued_for_deletion():
 				_append(data, plant, Kind.Plant, plant.plant_type, plant.lane,
-						plant.hp_component.curr_hp, plant.hp_component.max_hp)
+						plant.hp_component.curr_hp, plant.hp_component.max_hp, 0, _plant_motion(plant))
 	# 僵尸只从战斗管理器的存活列表采集，伤害和死亡以该列表为准。
 	for zombie: Zombie000Base in _field.zombie_manager.all_zombies_1d:
 		if not is_instance_valid(zombie) or zombie.is_death or zombie.is_queued_for_deletion():
@@ -82,11 +100,11 @@ func capture() -> PackedInt32Array:
 		# 受击顺序由单机组件处理，网络分别记录两类护具。
 		var hp := zombie.hp_component as HpComponentZombie
 		_append(data, zombie, Kind.Zombie, zombie.zombie_type, zombie.lane, hp.get_all_hp(),
-				hp.max_hp + hp.max_hp_armor1 + hp.max_hp_armor2, hp.curr_hp_armor1, int(zombie.is_attack), hp.curr_hp_armor2)
+				hp.max_hp + hp.max_hp_armor1 + hp.max_hp_armor2, hp.curr_hp_armor1, _zombie_motion(zombie), hp.curr_hp_armor2)
 	# 击中后隐藏的豌豆只剩溅射特效，不再当作飞行物发送。
 	for bullet: Node in _field.bullets.get_children():
 		if bullet is Bullet000Base and bullet.body.is_visible_in_tree() and not bullet.is_queued_for_deletion():
-			_append(data, bullet, Kind.Pea, 0, -1)
+			_append(data, bullet, Kind.Pea, bullet.bullet_type, -1)
 	_suns.clear()
 	# 天降与植物生产的阳光共用同一套拾取编号。
 	for item: Node in _field.suns.get_children():
@@ -98,6 +116,42 @@ func capture() -> PackedInt32Array:
 		if is_instance_valid(mower) and not mower.is_queued_for_deletion() and not mower.is_destroyed:
 			_append(data, mower, Kind.Mower, 0, mower.lane, 0, 0, 0, int(mower.is_moving))
 	return data
+
+
+## 提取 [param plant] 的可见动作。只查询动画与组件，不再次触发技能。
+func _plant_motion(plant: Plant000Base) -> int:
+	if plant is Plant005PotatoMine:
+		return Motion.Skill if plant.is_prepare_end else 0
+	if plant is Plant007Chomper:
+		return int(plant.is_bite) * Motion.Attack | int(plant.is_chewing) * Motion.Skill
+	if plant is Plant018Squash:
+		return int(plant.is_attack) * Motion.Attack | int(plant.is_right) * Motion.Changed
+	if plant is Plant022Caltrop:
+		return Motion.Attack if plant.is_attack else 0
+	# 射手共用单次发射动画参数，读动画实际活动状态。
+	var attack := plant.get_node_or_null("AttackComponent") as AttackComponentBulletBase
+	if attack != null and attack.animation_tree.get("parameters/OneShot/active") == true:
+		return Motion.Attack
+	return 0
+
+
+## 返回 [param zombie] 当前的啃食、减速和兵种专属状态，各位可以组合。
+func _zombie_motion(zombie: Zombie000Base) -> int:
+	# 公共状态不会覆盖兵种技能。
+	var flags := int(zombie.is_attack) * Motion.Attack
+	if zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.IceDecelerateSpeed, 1.0) < 1.0:
+		flags |= Motion.Slow
+	if zombie is Zombie004PoleVaulter and zombie.is_jumping:
+		flags |= Motion.Skill
+	elif zombie is Zombie006Paper and zombie.is_gasp:
+		flags |= Motion.Changed
+	elif zombie is Zombie022Ladder:
+		flags |= int(zombie.is_place_ladder) * Motion.Skill | int(zombie.is_drop_ladder) * Motion.Changed
+	elif zombie is Zombie024Gargantuar:
+		flags |= int(zombie.is_throw) * Motion.Skill | int(zombie.is_throw_once and not zombie.is_throw) * Motion.Changed
+	elif zombie is Zombie025Imp and zombie.is_thrown:
+		flags |= Motion.Skill
+	return flags
 
 
 ## 将 [param entity] 的 [param kind]、[param type_id]、[param lane] 和位置写入 [param data]。
@@ -161,30 +215,48 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 				return null
 			view = CharacterRegistry.PlantInfo[type_id][CharacterRegistry.PlantInfoAttribute.PlantScenes].instantiate()
 		Kind.Zombie:
-			if not LanDefenseRules.ZOMBIES.has(type_id):
+			# 巨人投出的小鬼仅允许作为场上实体，不在玩家可投放列表里。
+			if not LanDefenseRules.ZOMBIES.has(type_id) and type_id != CharacterRegistry.ZombieType.Z025Imp:
 				return null
 			view = CharacterRegistry.ZombieInfo[type_id][CharacterRegistry.ZombieInfoAttribute.ZombieScenes].instantiate()
 		Kind.Sunlight:
 			view = SceneRegistry.SUN.instantiate()
 		Kind.Mower:
 			view = MOWER_SCENE.instantiate()
+		Kind.PlacedLadder:
+			# 与梯子场景内的精灵偏移和比例保持相同。
+			var ladder := Sprite2D.new()
+			ladder.texture = LADDER_TEXTURE
+			ladder.centered = false
+			ladder.scale = Vector2(0.85, 0.85)
+			ladder.offset = Vector2(16, -12) / 0.85
+			view = ladder
 		Kind.Pea:
 			# 只绘制弹丸，命中由主机的真实碰撞体决定。
 			var sprite := Sprite2D.new()
-			sprite.texture = PEA_TEXTURE
+			match type_id:
+				BulletRegistry.BulletType.Bullet002PeaSnow:
+					sprite.texture = ICE_PEA
+				BulletRegistry.BulletType.Bullet006PeaFire:
+					sprite.texture = FIRE_PEA
+				_:
+					sprite.texture = PEA_TEXTURE
 			view = sprite
 		_:
 			return null
 	if view is Character000Base:
 		view.character_init_type = Character000Base.E_CharacterInitType.IsShow
 		view.lane = lane
+		_prepare_animation(view)
 	# 展示角色沿用动画，禁止检测区触发实际伤害、进屋或小推车。
 	for area: Area2D in view.find_children("*", "Area2D", true, false):
 		area.monitoring = false
 		area.monitorable = false
 	_field.add_child(view)
 	view.z_index = lane * 50 + 10 if kind == Kind.Plant else lane * 50 + 30
-	if view is Zombie000Base:
+	if view is Character000Base:
+		# 展示初始化已经禁用攻击、产光和移动，切换外观标记允许播放战斗姿势。
+		view.is_show = false
 		view.is_idle = false
 	elif view is Sun:
 		view.get_node("Button").disabled = true
@@ -197,10 +269,47 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 	return view
 
 
+## 为客机 [param view] 替换动画库。方法轨道可生成豌豆、投出小鬼或引爆植物，
+## 展示实例仅播放属性轨道。只复制含方法轨道的动画，绝不修改共享资源。
+func _prepare_animation(view: Character000Base) -> void:
+	# 每个播放器独立替换引用，同类角色共用已经处理的动画。
+	for player: AnimationPlayer in view.find_children("*", "AnimationPlayer", true, false):
+		# 空字符串也可能是有效的默认动画库名。
+		for key: StringName in player.get_animation_library_list():
+			# 原库保持只读，单机或下局房主仍能使用原始方法轨道。
+			var source := player.get_animation_library(key)
+			if not _visual_libraries.has(source):
+				_visual_libraries[source] = _visual_library(source)
+			player.remove_animation_library(key)
+			player.add_animation_library(key, _visual_libraries[source])
+
+
+## 从 [param source] 构建仅在本局客机使用的无方法回调动画库。
+func _visual_library(source: AnimationLibrary) -> AnimationLibrary:
+	# 保持所有动画名与状态机引用一致。
+	var library := AnimationLibrary.new()
+	# 遍历库的原始动画名，复制有方法轨道的动画。
+	for key: StringName in source.get_animation_list():
+		# 无方法调用的动画可以共享。
+		var original := source.get_animation(key)
+		var clip := original # 第一次遇到方法轨道才复制。
+		# 倒序移除以确保后续下标有效。
+		for track: int in range(original.get_track_count() - 1, -1, -1):
+			if original.track_get_type(track) == Animation.TYPE_METHOD:
+				if clip == original:
+					clip = original.duplicate() as Animation
+				clip.remove_track(track)
+		library.add_animation(key, clip)
+	return library
+
+
 ## 根据 [param data] 中 [param offset] 处的生命值与动作标记校正 [param view]，不调用伤害接口。
 func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	# 同一标记在不同行为对象上分别表示啃食或小推车移动。
-	var active := data[offset + Slot.ACTION] != 0
+	var flags := data[offset + Slot.ACTION]
+	var active := (flags & Motion.Attack) != 0 # 攻击或已启动的小推车。
+	var skill := (flags & Motion.Skill) != 0 # 兵种或植物专属动作。
+	var changed := (flags & Motion.Changed) != 0 # 携带物变化或攻击方向。
 	if view is Zombie000Base:
 		view.is_attack = active
 		# 维护头盔和身体受损外观，伤害只由主机快照决定。
@@ -210,12 +319,43 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 		view.hp_stage_change_component.judge_body_change(health)
 		view.hp_stage_change_component.judge_body_change_armor(armor, health)
 		view.hp_stage_change_component.judge_body_change_armor(shield, health, true, false)
-		if view is Zombie006Paper and shield == 0:
-			view.is_gasp = true
+		view.body.set_other_color(BodyCharacter.E_ChangeColors.IceColor, Color(0.5, 1, 1) if flags & Motion.Slow else Color.WHITE)
+		if view is Zombie006Paper:
+			view.is_gasp = changed
+		elif view is Zombie004PoleVaulter:
+			view.is_jumping = skill
+		elif view is Zombie022Ladder:
+			view.is_place_ladder = skill
+			view.is_drop_ladder = changed
+		elif view is Zombie024Gargantuar:
+			view.is_throw = skill
+			# 小鬼离开背部后，独立小鬼由另一条实体记录表现。
+			for part: Node2D in view.body_imp:
+				part.visible = not changed
+		elif view is Zombie025Imp:
+			view.is_thrown = skill
+	elif view is Plant005PotatoMine:
+		view.is_prepare_end = skill
+	elif view is Plant007Chomper:
+		view.is_bite = active
+		view.is_chewing = skill
+	elif view is Plant018Squash:
+		view.is_right = changed
+		view.is_attack = active
+	elif view is Plant022Caltrop:
+		view.is_attack = active
 	elif view is Plant004WallNut:
 		view.hp_stage_change_component.judge_body_change(data[offset + Slot.HP])
 	elif view is Plant024TallNut:
 		view.hp_stage_change_component.judge_body_change(data[offset + Slot.HP])
+	elif view is Plant000Base:
+		# 仅在攻击上升沿驱动去除方法轨道的视觉动画，不会在客机生成子弹。
+		if active and not view.get_meta(&"lan_firing", false):
+			# 所有基础射手共用子弹攻击组件。
+			var attack := view.get_node_or_null("AttackComponent") as AttackComponentBulletBase
+			if attack != null:
+				attack.animation_tree.set(attack.attack_para, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		view.set_meta(&"lan_firing", active)
 	elif view is LawnMover and active and not view.is_moving:
 		view.is_moving = true
 		view.animation_player.play("LawnMower_normal")
