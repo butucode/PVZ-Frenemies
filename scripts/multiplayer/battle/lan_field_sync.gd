@@ -12,8 +12,9 @@ enum Slot {
 	LANE, ## 零基行号，阳光为 -1。
 	HP, ## 当前总耐久。
 	MAX_HP, ## 满耐久。
-	ARMOR, ## 基础僵尸的一类护具耐久。
+	ARMOR, ## 头盔等一类护具耐久。
 	ACTION, ## 僵尸啃食或小推车已启动。
+	SHIELD, ## 报纸、铁栅门等二类护具耐久。
 	SIZE, ## 每条记录占用的整数个数。
 }
 
@@ -78,10 +79,10 @@ func capture() -> PackedInt32Array:
 	for zombie: Zombie000Base in _field.zombie_manager.all_zombies_1d:
 		if not is_instance_valid(zombie) or zombie.is_death or zombie.is_queued_for_deletion():
 			continue
-		# 基础僵尸只使用本体和一类防具。
+		# 受击顺序由单机组件处理，网络分别记录两类护具。
 		var hp := zombie.hp_component as HpComponentZombie
 		_append(data, zombie, Kind.Zombie, zombie.zombie_type, zombie.lane, hp.get_all_hp(),
-				hp.max_hp + hp.max_hp_armor1, hp.curr_hp_armor1, int(zombie.is_attack))
+				hp.max_hp + hp.max_hp_armor1 + hp.max_hp_armor2, hp.curr_hp_armor1, int(zombie.is_attack), hp.curr_hp_armor2)
 	# 击中后隐藏的豌豆只剩溅射特效，不再当作飞行物发送。
 	for bullet: Node in _field.bullets.get_children():
 		if bullet is Bullet000Base and bullet.body.is_visible_in_tree() and not bullet.is_queued_for_deletion():
@@ -100,11 +101,11 @@ func capture() -> PackedInt32Array:
 
 
 ## 将 [param entity] 的 [param kind]、[param type_id]、[param lane] 和位置写入 [param data]。
-## 非角色可省略 [param hp]、[param max_hp]、[param armor] 和 [param action]。
+## 非角色可省略 [param hp]、[param max_hp]、[param armor]、[param action] 和 [param shield]。
 func _append(data: PackedInt32Array, entity: Node2D, kind: Kind, type_id: int, lane: int,
-		hp: int = 0, max_hp: int = 0, armor: int = 0, action: int = 0) -> void:
+		hp: int = 0, max_hp: int = 0, armor: int = 0, action: int = 0, shield: int = 0) -> void:
 	data.append_array(PackedInt32Array([_id(entity), kind, type_id, roundi(entity.global_position.x),
-			roundi(entity.global_position.y), lane, hp, max_hp, armor, action]))
+			roundi(entity.global_position.y), lane, hp, max_hp, armor, action, shield]))
 
 
 ## 从 [param data] 读取起始位置为 [param offset] 的实体世界坐标。
@@ -204,10 +205,16 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 		view.is_attack = active
 		# 维护头盔和身体受损外观，伤害只由主机快照决定。
 		var armor := data[offset + Slot.ARMOR]
-		var health := data[offset + Slot.HP] - armor # 扣除防具后的本体血量。
+		var shield := data[offset + Slot.SHIELD] # 二类护具与头盔分开更新。
+		var health := data[offset + Slot.HP] - armor - shield # 扣除两种防具后的本体血量。
 		view.hp_stage_change_component.judge_body_change(health)
 		view.hp_stage_change_component.judge_body_change_armor(armor, health)
+		view.hp_stage_change_component.judge_body_change_armor(shield, health, true, false)
+		if view is Zombie006Paper and shield == 0:
+			view.is_gasp = true
 	elif view is Plant004WallNut:
+		view.hp_stage_change_component.judge_body_change(data[offset + Slot.HP])
+	elif view is Plant024TallNut:
 		view.hp_stage_change_component.judge_body_change(data[offset + Slot.HP])
 	elif view is LawnMover and active and not view.is_moving:
 		view.is_moving = true

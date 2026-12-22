@@ -20,11 +20,14 @@ const PLANTS := [
 	CharacterRegistry.PlantType.P019ThreePeater,
 	CharacterRegistry.PlantType.P024TallNut,
 ]
-## 仅启用已支持同步的普通行进兵种，后两波按配置解锁铁桶。
+## 各波从这些已支持同步的兵种中开放配置指定的部分。
 const ZOMBIES := [
 	CharacterRegistry.ZombieType.Z001Norm,
 	CharacterRegistry.ZombieType.Z003Cone,
 	CharacterRegistry.ZombieType.Z005Bucket,
+	CharacterRegistry.ZombieType.Z006Paper,
+	CharacterRegistry.ZombieType.Z007ScreenDoor,
+	CharacterRegistry.ZombieType.Z008Football,
 ]
 
 ## 本局独立配置，规则运行期间不写回资源。

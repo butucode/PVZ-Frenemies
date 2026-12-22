@@ -46,8 +46,6 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	for page: int in range(1 if plants else rules.config.waves.size()):
 		pages.append(rules.pool(plants, page).slice(0, mini(3, _limit(page))))
 	_open(0)
-	if not plants:
-		_submit.call_deferred()
 
 
 ## 返回 [param page] 的最大卡槽数，防守方共享唯一牌组。
@@ -58,6 +56,11 @@ func _limit(page: int) -> int:
 ## 返回第 [param index] 个候选的矩形，每行七张。
 func _area(index: int) -> Rect2:
 	return Rect2(103 + (index % 7) * 124, 163 + floori(index / 7.0) * 137, 114, 127)
+
+
+## 返回第 [param page] 波的开局选卡页签区域，三页均可反复编辑到锁定为止。
+func _tab(page: int) -> Rect2:
+	return Rect2(104 + page * 292, 101, 274, 45)
 
 
 ## 切换到 [param page] 并重建静态预览，未提交的选择仍保留。
@@ -92,6 +95,20 @@ func respond(reason: String) -> void:
 func _submit() -> void:
 	if _locked or not is_inside_tree():
 		return
+	if not plants:
+		# 本地快速定位有问题的波次，提交后房主仍会独立校验全部阵容。
+		var decks := _rules.decode(false, pages)
+		if decks.is_empty():
+			respond("本局候选列表无效")
+			return
+		# 所有页面同时确认，任何一页不足都不提交部分卡组。
+		for page: int in range(decks.size()):
+			# 次数之和必须能覆盖该波总名额。
+			var reason := _rules.config.waves[page].validate_deck(decks[page])
+			if not reason.is_empty():
+				_open(page)
+				respond(reason)
+				return
 	_locked = true
 	_message = "正在确认阵容…"
 	queue_redraw()
@@ -114,6 +131,12 @@ func _click(point: Vector2) -> void:
 	if LOCK.has_point(point):
 		_submit()
 		return
+	if not plants:
+		# 切页不提交也不清除其他波已经选好的角色。
+		for page: int in range(pages.size()):
+			if _tab(page).has_point(point):
+				_open(page)
+				return
 	# 命中候选卡后只修改本地草稿。
 	for index: int in range(_pool.size()):
 		if not _area(index).has_point(point):
@@ -154,7 +177,13 @@ func _draw() -> void:
 	draw_rect(Rect2(70, 31, 926, 536), Color("#3d2c21f9"))
 	draw_rect(Rect2(70, 31, 926, 536), Color("#b28952"), false, 5)
 	_label(Rect2(100, 47, 866, 50), "植物方 · 选择防守阵容" if plants else "僵尸方 · 进攻阵容", 32, GOLD)
-	_label(Rect2(103, 104, 860, 38), "整局共用一套卡组，点击卡片选择或取消    已选 %d/%d" % [pages[0].size(), _limit(0)] if plants else "已准备三波基础阵容", 20, Color.WHITE)
+	if plants:
+		_label(Rect2(103, 104, 860, 38), "整局共用一套卡组，点击卡片选择或取消    已选 %d/%d" % [pages[0].size(), _limit(0)], 20, Color.WHITE)
+	else:
+		# 页面同时展示槽位和名额，避免把角色种类数误认为可投放数量。
+		for page: int in range(pages.size()):
+			draw_rect(_tab(page), Color("#745993") if _page == page else Color("#5c4836"))
+			_label(_tab(page), "第 %d 波   已选 %d/%d   共 %d 只" % [page + 1, pages[page].size(), _limit(page), _rules.config.waves[page].quota], 18, Color.WHITE)
 	# 高亮当前阵容，左上角显示最终卡槽顺序。
 	for index: int in range(_pool.size()):
 		# 当前卡片的角色和选中状态。
@@ -168,10 +197,16 @@ func _draw() -> void:
 			_label(Rect2(area.position, Vector2(28, 28)), str(slot + 1), 15, Color.WHITE)
 		_label(Rect2(area.position + Vector2(0, 77), Vector2(114, 23)), _name_of(id), 17, INK)
 		# 植物展示费用，僵尸显示当前波独立冷却。
-		var detail := "阳光 %d" % CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost] if plants else "冷却 %s秒" % str(_rules.config.waves[_page].get_rule(id).cooldown_seconds)
+		var detail: String
+		if plants:
+			detail = "阳光 %d" % CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]
+		else:
+			# 上限为零表示只受整波名额限制。
+			var rule := _rules.config.waves[_page].get_rule(id)
+			detail = "%s秒  %s" % [str(rule.cooldown_seconds), "不限次" if rule.max_deployments == 0 else "限%d只" % rule.max_deployments]
 		_label(Rect2(area.position + Vector2(0, 99), Vector2(114, 20)), detail, 14, INK)
 	draw_rect(EXIT, Color("#79513c"))
 	_label(EXIT, "离开房间", 18, Color.WHITE)
 	draw_rect(LOCK, Color("#716457") if _locked else Color("#628831"))
-	_label(LOCK, "已提交" if _locked else "锁定阵容", 23, Color.WHITE)
-	_label(Rect2(231, 466, 489, 64), _message, 17, GOLD)
+	_label(LOCK, "已提交" if _locked else ("锁定阵容" if plants else "锁定全部三波"), 23, Color.WHITE)
+	_label(Rect2(231, 466, 489, 64), _message if not _message.is_empty() or plants else "切换波次调整阵容，开战后不能再改", 17, GOLD)
