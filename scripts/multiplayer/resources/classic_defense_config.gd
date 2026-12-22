@@ -31,6 +31,22 @@ func get_mode_id() -> StringName:
 	return &"classic_defense"
 
 
+## 按候选卡和波次顺序编码本局规则。仅在配置校验通过后调用，不解码远端资源。
+func get_room_rules() -> PackedByteArray:
+	# 双方共同使用的防守设置与进攻节奏。
+	var rules := [starting_sun, lawn_mowers, plant_slots, plant_pool, allow_imitater,
+			preparation_seconds, intermission_seconds]
+	# 每波独立比较名额、槽位、时限和完整兵种池。
+	for wave: DefenseWaveConfig in waves:
+		# 保持兵种与其独立限制的对应关系。
+		var pool := []
+		# 同一兵种跨波出现时分别写入各波参数。
+		for rule: ZombieDeploymentRule in wave.candidates:
+			pool.append([rule.zombie_type, rule.cooldown_seconds, rule.max_deployments])
+		rules.append([wave.quota, wave.card_slots, wave.deployment_seconds, pool])
+	return var_to_bytes(rules)
+
+
 ## 校验前院卡池和三波配置；返回全部问题，不读取场景树、存档或本地解锁状态。
 func validate() -> PackedStringArray:
 	# 保留公共规则的校验结果。

@@ -86,6 +86,14 @@
 [ext_resource type="Texture2D" uid="uid://ctpsdjku0juuj" path="res://assets/image/ui/ui_start_menu/Present.png" id="83_tf8pn"]
 [ext_resource type="BitMap" uid="uid://d3xxtmghn6vi4" path="res://assets/image/ui/ui_start_menu/Present_mask.png" id="84_mpctx"]
 [ext_resource type="Texture2D" uid="uid://dygmxfnai40iw" path="res://assets/image/ui/ui_start_menu/PresentOpen.png" id="84_x7dp7"]
+[ext_resource type="Texture2D" uid="uid://om7aubyyu3le" path="res://assets/image/ui/ui_level/SeedChooser_Button2.png" id="85_lan"]
+
+[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_lan"]
+texture = ExtResource("85_lan")
+texture_margin_left = 12.0
+texture_margin_top = 8.0
+texture_margin_right = 12.0
+texture_margin_bottom = 9.0
 
 [sub_resource type="Animation" id="Animation_xll4c"]
 resource_name = "Idle"
@@ -2206,6 +2214,24 @@ offset_right = 98.0
 offset_bottom = 240.0
 texture = ExtResource("56_b7wor")
 
+[node name="LanButton" type="Button" parent="WoodSign"]
+layout_mode = 0
+offset_left = 108.0
+offset_top = 209.0
+offset_right = 290.0
+offset_bottom = 253.0
+mouse_default_cursor_shape = 2
+theme_override_colors/font_color = Color(0.24, 0.14, 0.06, 1)
+theme_override_colors/font_hover_color = Color(0.12, 0.4, 0.05, 1)
+theme_override_colors/font_pressed_color = Color(0.48, 0.21, 0.04, 1)
+theme_override_colors/font_focus_color = Color(0.12, 0.4, 0.05, 1)
+theme_override_fonts/font = ExtResource("54_343qg")
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("StyleBoxTexture_lan")
+theme_override_styles/hover = SubResource("StyleBoxTexture_lan")
+theme_override_styles/pressed = SubResource("StyleBoxTexture_lan")
+text = "局域网对战"
+
 [node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1486086871]
 libraries/ = SubResource("AnimationLibrary_b7wor")
 
@@ -3044,6 +3070,7 @@ offset_bottom = -178.0
 [connection signal="mouse_exited" from="BG_Right/CustomButton" to="BG_Right/CustomButton" method="_on_mouse_exited"]
 [connection signal="pressed" from="BG_Right/CustomButton" to="." method="_on_custom_button_pressed"]
 [connection signal="pressed" from="WoodSign/ButtonUserUpdate" to="." method="_on_button_update_user_pressed"]
+[connection signal="pressed" from="WoodSign/LanButton" to="." method="_on_lan_button_pressed"]
 [connection signal="toggled" from="StartMenuOptionDialog/Option/FullScreen/CheckButton" to="." method="_on_full_screen_button_toggled"]
 [connection signal="pressed" from="StartMenuOptionDialog/Return" to="StartMenuOptionDialog" method="return_button_pressed"]
 [connection signal="pressed" from="StartMenuOptionDialog/Button4" to="StartMenuOptionDialog/Button4/CanvasLayer" method="appear_canvas_layer_control"]

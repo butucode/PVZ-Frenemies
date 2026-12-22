@@ -1,0 +1,416 @@
+[gd_scene format=3 uid="uid://b7m0ow46wcac5"]
+
+[ext_resource type="Script" uid="uid://bo2e83r2y15xs" path="res://scripts/multiplayer/ui/lan_lobby.gd" id="1_lobby"]
+[ext_resource type="Script" uid="uid://bud4180ba3gsb" path="res://scripts/multiplayer/lobby/lan_room.gd" id="2_room"]
+[ext_resource type="Resource" uid="uid://b8uio65br7wio" path="res://resources/multiplayer/classic_defense.tres" id="3_mode"]
+[ext_resource type="FontFile" uid="uid://dqb8lum530s2f" path="res://assets/fonts/方正少儿_GBK.ttf" id="4_font"]
+[ext_resource type="Texture2D" uid="uid://uh50cdkqdl67" path="res://assets/image/background/background1.jpg" id="5_lawn"]
+[ext_resource type="Texture2D" uid="uid://dwpq6yo6ma8wc" path="res://assets/image/Almanac/Almanac_IndexBack.jpg" id="6_board"]
+[ext_resource type="Texture2D" uid="uid://b48l4yjq0j5mo" path="res://assets/image/ui/ui_main_game_menu/UI_BG/button_BG.png" id="7_button"]
+[ext_resource type="Texture2D" uid="uid://bes1j4xm667cw" path="res://assets/reanim/SunFlower_double_petals.png" id="8_petals"]
+[ext_resource type="Texture2D" uid="uid://cu06igj1jmdy" path="res://assets/reanim/SunFlower_head.png" id="9_flower"]
+[ext_resource type="Texture2D" uid="uid://clby3d5uym1lh" path="res://assets/reanim/Zombie_head.png" id="10_zombie"]
+[ext_resource type="Texture2D" uid="uid://cbftqok26jk60" path="res://assets/reanim/Zombie_jaw.png" id="11_jaw"]
+
+[sub_resource type="StyleBoxTexture" id="Style_stone"]
+content_margin_left = 15.0
+content_margin_top = 4.0
+content_margin_right = 17.0
+content_margin_bottom = 9.0
+texture = ExtResource("7_button")
+texture_margin_left = 16.0
+texture_margin_top = 16.0
+texture_margin_right = 16.0
+texture_margin_bottom = 20.0
+
+[sub_resource type="StyleBoxFlat" id="Style_field"]
+content_margin_left = 10.0
+content_margin_right = 10.0
+bg_color = Color(0.12, 0.10, 0.11, 0.75)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.83, 0.68, 0.43, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="Theme" id="Theme_lobby"]
+default_font = ExtResource("4_font")
+default_font_size = 22
+Button/colors/font_color = Color(1, 0.94, 0.68, 1)
+Button/colors/font_disabled_color = Color(0.7, 0.68, 0.69, 1)
+Button/colors/font_focus_color = Color(1, 0.94, 0.68, 1)
+Button/colors/font_hover_color = Color(0.75, 1, 0.43, 1)
+Button/colors/font_pressed_color = Color(1, 0.74, 0.3, 1)
+Button/colors/font_outline_color = Color(0.12, 0.11, 0.18, 1)
+Button/constants/outline_size = 5
+Button/styles/normal = SubResource("Style_stone")
+Button/styles/hover = SubResource("Style_stone")
+Button/styles/pressed = SubResource("Style_stone")
+Button/styles/disabled = SubResource("Style_stone")
+Label/colors/font_color = Color(1, 1, 1, 1)
+LineEdit/colors/font_color = Color(1, 0.96, 0.79, 1)
+LineEdit/colors/font_placeholder_color = Color(0.75, 0.73, 0.7, 1)
+LineEdit/constants/minimum_character_width = 3
+LineEdit/styles/normal = SubResource("Style_field")
+LineEdit/styles/read_only = SubResource("Style_field")
+OptionButton/styles/normal = SubResource("Style_field")
+OptionButton/styles/hover = SubResource("Style_field")
+OptionButton/styles/pressed = SubResource("Style_field")
+OptionButton/styles/disabled = SubResource("Style_field")
+PopupMenu/font_sizes/font_size = 18
+
+[node name="LanLobby" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = SubResource("Theme_lobby")
+script = ExtResource("1_lobby")
+
+[node name="Room" type="Node" parent="."]
+script = ExtResource("2_room")
+mode_config = ExtResource("3_mode")
+
+[node name="JoinTimeout" type="Timer" parent="Room"]
+one_shot = true
+ignore_time_scale = true
+
+[node name="Lawn" type="TextureRect" parent="."]
+modulate = Color(0.52, 0.55, 0.52, 1)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("5_lawn")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="Board" type="TextureRect" parent="."]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -400.0
+offset_top = -300.0
+offset_right = 400.0
+offset_bottom = 300.0
+grow_horizontal = 2
+grow_vertical = 2
+texture = ExtResource("6_board")
+expand_mode = 1
+
+[node name="Title" type="Label" parent="Board"]
+layout_mode = 0
+offset_left = 268.0
+offset_top = 18.0
+offset_right = 532.0
+offset_bottom = 78.0
+theme_override_font_sizes/font_size = 35
+theme_override_colors/font_color = Color(1, 0.97, 0.72, 1)
+theme_override_colors/font_outline_color = Color(0.14, 0.13, 0.19, 1)
+theme_override_constants/outline_size = 7
+text = "局域网对战"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Petals" type="TextureRect" parent="Board"]
+layout_mode = 0
+offset_left = 208.0
+offset_top = 19.0
+offset_right = 284.0
+offset_bottom = 78.0
+mouse_filter = 2
+texture = ExtResource("8_petals")
+expand_mode = 1
+
+[node name="Flower" type="TextureRect" parent="Board"]
+layout_mode = 0
+offset_left = 217.0
+offset_top = 27.0
+offset_right = 274.0
+offset_bottom = 70.0
+mouse_filter = 2
+texture = ExtResource("9_flower")
+expand_mode = 1
+
+[node name="Zombie" type="TextureRect" parent="Board"]
+layout_mode = 0
+offset_left = 532.0
+offset_top = 19.0
+offset_right = 584.0
+offset_bottom = 67.0
+mouse_filter = 2
+texture = ExtResource("10_zombie")
+expand_mode = 1
+
+[node name="Jaw" type="TextureRect" parent="Board"]
+layout_mode = 0
+offset_left = 538.0
+offset_top = 62.0
+offset_right = 569.0
+offset_bottom = 75.0
+mouse_filter = 2
+texture = ExtResource("11_jaw")
+expand_mode = 1
+
+[node name="Mode" type="Label" parent="Board"]
+layout_mode = 0
+offset_left = 108.0
+offset_top = 97.0
+offset_right = 692.0
+offset_bottom = 157.0
+theme_override_font_sizes/font_size = 28
+theme_override_colors/font_color = Color(0.29, 0.16, 0.09, 1)
+text = "经典攻防战"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Setup" type="Control" parent="Board"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="HostTitle" type="Label" parent="Board/Setup"]
+layout_mode = 0
+offset_left = 57.0
+offset_top = 203.0
+offset_right = 360.0
+offset_bottom = 243.0
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+text = "选择本机 IP"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="LocalIP" type="OptionButton" parent="Board/Setup"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 72.0
+offset_top = 251.0
+offset_right = 346.0
+offset_bottom = 298.0
+mouse_default_cursor_shape = 2
+alignment = 1
+fit_to_longest_item = false
+
+[node name="Host" type="Button" parent="Board/Setup"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 100.0
+offset_top = 317.0
+offset_right = 318.0
+offset_bottom = 379.0
+mouse_default_cursor_shape = 2
+text = "创建房间"
+
+[node name="JoinTitle" type="Label" parent="Board/Setup"]
+layout_mode = 0
+offset_left = 447.0
+offset_top = 203.0
+offset_right = 733.0
+offset_bottom = 243.0
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+text = "输入房主 IP"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="RemoteIP" type="LineEdit" parent="Board/Setup"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 456.0
+offset_top = 251.0
+offset_right = 724.0
+offset_bottom = 298.0
+placeholder_text = "例如 192.168.1.8"
+alignment = 1
+max_length = 32
+select_all_on_focus = true
+
+[node name="Join" type="Button" parent="Board/Setup"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 481.0
+offset_top = 317.0
+offset_right = 699.0
+offset_bottom = 379.0
+mouse_default_cursor_shape = 2
+text = "加入房间"
+
+[node name="PortLabel" type="Label" parent="Board/Setup"]
+layout_mode = 0
+offset_left = 266.0
+offset_top = 431.0
+offset_right = 406.0
+offset_bottom = 476.0
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(0.29, 0.16, 0.09, 1)
+text = "UDP 端口"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Port" type="LineEdit" parent="Board/Setup"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 406.0
+offset_top = 433.0
+offset_right = 526.0
+offset_bottom = 473.0
+alignment = 1
+max_length = 8
+select_all_on_focus = true
+
+[node name="Seats" type="Control" parent="Board"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="HostSeat" type="Label" parent="Board/Seats"]
+layout_mode = 0
+offset_left = 74.0
+offset_top = 206.0
+offset_right = 344.0
+offset_bottom = 242.0
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+text = "房主"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HostName" type="Label" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 67.0
+offset_top = 248.0
+offset_right = 351.0
+offset_bottom = 294.0
+theme_override_font_sizes/font_size = 24
+clip_text = true
+text_overrun_behavior = 3
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HostState" type="Label" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 71.0
+offset_top = 304.0
+offset_right = 347.0
+offset_bottom = 368.0
+theme_override_font_sizes/font_size = 32
+theme_override_colors/font_outline_color = Color(0.14, 0.13, 0.19, 1)
+theme_override_constants/outline_size = 7
+text = "等待加入"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="GuestSeat" type="Label" parent="Board/Seats"]
+layout_mode = 0
+offset_left = 455.0
+offset_top = 206.0
+offset_right = 725.0
+offset_bottom = 242.0
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+text = "加入者"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="GuestName" type="Label" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 448.0
+offset_top = 248.0
+offset_right = 732.0
+offset_bottom = 294.0
+theme_override_font_sizes/font_size = 24
+clip_text = true
+text_overrun_behavior = 3
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="GuestState" type="Label" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 452.0
+offset_top = 304.0
+offset_right = 728.0
+offset_bottom = 368.0
+theme_override_font_sizes/font_size = 32
+theme_override_colors/font_outline_color = Color(0.14, 0.13, 0.19, 1)
+theme_override_constants/outline_size = 7
+text = "等待加入"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Endpoint" type="Label" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 48.0
+offset_top = 431.0
+offset_right = 585.0
+offset_bottom = 476.0
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(0.29, 0.16, 0.09, 1)
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="CopyAddress" type="Button" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 584.0
+offset_top = 430.0
+offset_right = 730.0
+offset_bottom = 481.0
+mouse_default_cursor_shape = 2
+text = "复制 IP"
+
+[node name="ReadyButton" type="Button" parent="Board/Seats"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 522.0
+offset_top = 515.0
+offset_right = 716.0
+offset_bottom = 573.0
+mouse_default_cursor_shape = 2
+text = "准备"
+
+[node name="Status" type="Label" parent="Board"]
+layout_mode = 0
+offset_left = 32.0
+offset_top = 478.0
+offset_right = 768.0
+offset_bottom = 514.0
+theme_override_font_sizes/font_size = 19
+theme_override_colors/font_color = Color(0.29, 0.16, 0.09, 1)
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Back" type="Button" parent="Board"]
+layout_mode = 0
+offset_left = 77.0
+offset_top = 515.0
+offset_right = 271.0
+offset_bottom = 573.0
+mouse_default_cursor_shape = 2
+text = "返回主菜单"

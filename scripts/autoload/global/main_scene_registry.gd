@@ -19,8 +19,10 @@ enum MainScenes{
 	Almanac,
 	Store,
 
+	LanLobby = 300, ## 双人对战大厅，单独编号以保持单机选关和存档编号不变。
 	Null = 999,
 }
+## 各入口按场景编号查找路径，进入对应功能时再加载资源。
 @export var MainScenesMap = {
 	MainScenes.MainGameFront: "res://scenes/main/MainGame01Front.tscn",
 	MainScenes.MainGameBack: "res://scenes/main/MainGame02Back.tscn",
@@ -36,6 +38,7 @@ enum MainScenes{
 	MainScenes.Garden: "res://scenes/main/10Garden.tscn",
 	MainScenes.Almanac: "res://scenes/main/11Almanac.tscn",
 	MainScenes.Store: "res://scenes/main/12Store.tscn",
+	MainScenes.LanLobby: "res://scenes/multiplayer/lan_lobby.tscn",
 }
 
 ## 场景僵尸的行类型

@@ -11,6 +11,11 @@ class_name BattleModeConfig
 @abstract func get_mode_id() -> StringName
 
 
+## 返回已通过 [method validate] 的玩法参数，用于入房时逐字节比较两端规则。
+## 只包含决定对战行为的有序数据，不包含本地路径、资源实例或界面文案。
+@abstract func get_room_rules() -> PackedByteArray
+
+
 ## 返回配置中的全部问题；空数组表示可以创建对局。子类应保留公共检查。
 func validate() -> PackedStringArray:
 	# 收集可在创建房间前一次展示的配置错误。

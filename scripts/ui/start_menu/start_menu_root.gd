@@ -51,6 +51,10 @@ func _on_custom_button_pressed() -> void:
 	Global.game_para = null
 	get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.ChooseLevelCustom])
 
+## 单独加载局域网大厅，不改变当前用户的单机关卡参数或选卡记录。
+func _on_lan_button_pressed() -> void:
+	get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.LanLobby])
+
 #region 选项
 func _on_option_button_1_pressed() -> void:
 	$StartMenuOptionDialog.appear_menu()

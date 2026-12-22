@@ -1,0 +1,195 @@
+## 局域网大厅。沿用开始菜单的玩家昵称和音效，网络状态与阵营结果统一读取自房间节点。
+extends Control
+
+## 等待玩家或尚未准备时的席位文字颜色。
+const WAIT_COLOR := Color("#ffe6aa")
+## 玩家准备完成或分配为植物方时使用的颜色。
+const GREEN_COLOR := Color("#bbf471")
+## 僵尸方的阵营颜色。
+const ZOMBIE_COLOR := Color("#cec0ff")
+
+## 负责联机、准备状态和开局抽签的房间。
+@onready var _room: LanRoom = $Room
+## 连接前显示的地址及端口输入区。
+@onready var _setup: Control = $Board/Setup
+## 房主可选择的本机 IPv4 地址。
+@onready var _local_ip: OptionButton = %LocalIP
+## 客机填写的房主 IPv4 地址，失败重试时保留输入。
+@onready var _remote_ip: LineEdit = %RemoteIP
+## 创建和加入共用的端口输入框。
+@onready var _port: LineEdit = %Port
+## 使用选中网卡建立监听的按钮。
+@onready var _host: Button = %Host
+## 使用输入地址加入房间的按钮。
+@onready var _join: Button = %Join
+## 入房后展示地址、双方身份、准备状态和阵营的区域。
+@onready var _seats: Control = $Board/Seats
+## 房间地址及端口，方便两台电脑核对。
+@onready var _endpoint: Label = %Endpoint
+## 左侧房主席位的昵称。
+@onready var _host_name: Label = %HostName
+## 右侧加入者席位的昵称。
+@onready var _guest_name: Label = %GuestName
+## 房主的准备状态或最终阵营。
+@onready var _host_state: Label = %HostState
+## 加入者的准备状态或最终阵营。
+@onready var _guest_state: Label = %GuestState
+## 操作提示、错误原因或本机阵营。
+@onready var _status: Label = $Board/Status
+## 本人的准备和取消准备共用按钮。
+@onready var _ready_button: Button = %ReadyButton
+## 根据当前阶段返回主菜单、取消连接或离开房间。
+@onready var _back: Button = $Board/Back
+
+
+## 填充地址列表并连接本地操作。只有主动创建或加入房间才会打开网络连接。
+func _ready() -> void:
+	$Board/Mode.text = _room.mode_config.display_name if _room.mode_config != null else "玩法配置缺失"
+	_port.text = str(LanRoom.DEFAULT_PORT)
+	_fill_addresses()
+	_host.pressed.connect(_open.bind(true))
+	_join.pressed.connect(_open.bind(false))
+	_remote_ip.text_submitted.connect(_join_from_input)
+	_ready_button.pressed.connect(_toggle_ready)
+	_back.pressed.connect(_go_back)
+	%CopyAddress.pressed.connect(_copy_address)
+	_room.room_changed.connect(_refresh)
+	SoundManager.setup_ui_start_menu_sound(self)
+	_refresh()
+
+
+## 多网卡机器可手动选择监听地址，优先展示常见家庭网络，末尾保留同机双开选项。
+func _fill_addresses() -> void:
+	# 本机可能同时有有线、无线和虚拟网卡，保留每个不同的单播地址。
+	var addresses := PackedStringArray()
+	# 原始列表也包含 IPv6 和回环地址，本版本只展示 IPv4。
+	for ip: String in IP.get_local_addresses():
+		if not LanRoom.is_valid_address(ip) or ip.begins_with("127.") or addresses.has(ip):
+			continue
+		if ip.begins_with("192.168."):
+			addresses.insert(0, ip)
+		else:
+			addresses.append(ip)
+	# 仅回环可用时，用户仍能在一台电脑的两个进程中连接。
+	addresses.append("127.0.0.1")
+	# 选项元数据保存纯地址，界面说明不参与网络连接。
+	for ip: String in addresses:
+		_local_ip.add_item(ip + ("（同机）" if ip == "127.0.0.1" else ""))
+		_local_ip.set_item_metadata(_local_ip.item_count - 1, ip)
+	_local_ip.select(0)
+
+
+## [param host] 决定读取本机网卡还是目标房主地址，校验错误留在当前页面。
+func _open(host: bool) -> void:
+	if _room.phase != LanRoom.Phase.Offline:
+		return
+	# 端口必须完整解析，避免将错误输入的数字前缀当成目标端口。
+	var port_text := _port.text.strip_edges()
+	if not port_text.is_valid_int():
+		_show_status("请输入 1 至 65535 之间的端口号。", true)
+		return
+	# 同一端口输入框同时用于建房和加入，避免让用户在地址中拼接端口。
+	var ip: String = _local_ip.get_selected_metadata() if host else _remote_ip.text.strip_edges()
+	# 只共享当前游戏昵称，不传输单机用户数据。
+	var error := _room.open_room(host, ip, port_text.to_int(), Global.user_manager.curr_user_name)
+	if not error.is_empty():
+		_show_status(error, true)
+
+
+## 在 IP 输入框按回车时加入，控件中的正文与 [param _text] 一致。
+func _join_from_input(_text: String) -> void:
+	_open(false)
+
+
+## 复制纯 IP，加入者可直接粘贴到地址栏，端口在房间中另行显示。
+func _copy_address() -> void:
+	DisplayServer.clipboard_set(_room.address)
+	_show_status("已复制房主 IP，连接端口为 %d。" % _room.port)
+
+
+## 根据房主已确认的状态请求切换，确认返回前不提前改变席位状态。
+func _toggle_ready() -> void:
+	_room.set_local_ready(not (_room.host_ready if _room.is_host else _room.guest_ready))
+
+
+## 依次退出当前房间和大厅，主动退出时保持地址输入便于重新加入。
+func _go_back() -> void:
+	if _room.phase == LanRoom.Phase.Offline:
+		get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.StartMenu])
+	else:
+		_room.leave_room()
+
+
+## 键盘返回与界面按钮使用同一清理流程，仅处理尚未被输入框消耗的 [param event]。
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_go_back()
+
+
+## 根据房间完整状态刷新入口、席位与提示，重连时不沿用上一局的准备或阵营显示。
+func _refresh() -> void:
+	# 建连期间保留地址供核对，锁定重复提交，只允许取消。
+	var connecting := _room.phase == LanRoom.Phase.Connecting
+	_setup.visible = _room.phase == LanRoom.Phase.Offline or connecting
+	_seats.visible = not _setup.visible
+	_host.disabled = connecting
+	_join.disabled = connecting
+	_local_ip.disabled = connecting
+	_remote_ip.editable = not connecting
+	_port.editable = not connecting
+	if _setup.visible:
+		_back.text = "取消连接" if connecting else "返回主菜单"
+		if connecting:
+			_show_status("正在连接 %s:%d …" % [_room.address, _room.port])
+		elif not _room.notice.is_empty():
+			_show_status(_room.notice, true)
+		else:
+			_show_status("两台电脑连接同一局域网，使用相同的端口。")
+		return
+
+	_back.text = "解散房间" if _room.is_host else "离开房间"
+	_endpoint.text = "房主 IP   %s     端口   %d" % [_room.address, _room.port]
+	# 把本机标记放在固定席位标题中，长昵称被截断时仍能分辨自己。
+	$Board/Seats/HostSeat.text = "房主（我）" if _room.is_host else "房主"
+	$Board/Seats/GuestSeat.text = "加入者" if _room.is_host else "加入者（我）"
+	_host_name.text = _room.host_name
+	_guest_name.text = _room.guest_name
+	_ready_button.visible = _room.phase == LanRoom.Phase.Waiting
+	_ready_button.disabled = _room.guest_id == 0
+	# 本机所在席位的确认状态，只有双方未锁定时可以取消准备。
+	var confirmed := _room.host_ready if _room.is_host else _room.guest_ready
+	_ready_button.text = "取消准备" if confirmed else "准备"
+	_render_seat(_host_state, LanRoom.HOST_ID, _room.host_ready)
+	_render_seat(_guest_state, _room.guest_id, _room.guest_ready)
+	if _room.phase == LanRoom.Phase.Assigned:
+		# 客机使用与房主相同的唯一植物方编号，不在本地抽签。
+		var local_id := LanRoom.HOST_ID if _room.is_host else _room.guest_id
+		_show_status("阵营已确定，你是植物方，负责防守。" if local_id == _room.plant_id else "阵营已确定，你是僵尸方，负责进攻。")
+	elif not _room.notice.is_empty():
+		_show_status(_room.notice)
+	elif _room.guest_id == 0:
+		_show_status("将上方的房主 IP 和端口告诉另一名玩家。")
+	elif confirmed:
+		_show_status("你已准备，正在等待对方。")
+	else:
+		_show_status("双方准备好后，将随机分配植物方和僵尸方。")
+
+
+## 在 [param label] 中显示 [param id] 的状态，[param confirmed] 表示已准备，编号 0 表示空位。
+func _render_seat(label: Label, id: int, confirmed: bool) -> void:
+	if id == 0:
+		label.text = "等待加入"
+		label.modulate = WAIT_COLOR
+	elif _room.phase == LanRoom.Phase.Assigned:
+		label.text = "植物方" if id == _room.plant_id else "僵尸方"
+		label.modulate = GREEN_COLOR if id == _room.plant_id else ZOMBIE_COLOR
+	else:
+		label.text = "已准备" if confirmed else "未准备"
+		label.modulate = GREEN_COLOR if confirmed else WAIT_COLOR
+
+
+## 替换底部的 [param message]，[param failed] 为真时以深红色强调连接错误。
+func _show_status(message: String, failed: bool = false) -> void:
+	_status.text = message
+	_status.add_theme_color_override("font_color", Color("#92291d") if failed else Color("#49311f"))
