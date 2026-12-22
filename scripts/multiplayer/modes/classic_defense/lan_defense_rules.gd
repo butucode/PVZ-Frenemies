@@ -54,6 +54,10 @@ var plant_cd: Dictionary[int, float] = {}
 var zombie_cd: Dictionary[int, float] = {}
 ## 已成功投放的各兵种数量，不含召唤物。
 var deployed: Dictionary[int, int] = {}
+## 各波已成功入场的主动投放数，召唤物和过期名额不计入。
+var used := PackedInt32Array()
+## 超时后按波回收的剩余名额，只用于赛况和结算展示。
+var expired := PackedInt32Array()
 ## 获胜阵营，结束前为未分配。
 var winner: BattleModeBase.Faction = BattleModeBase.Faction.None
 
@@ -64,6 +68,8 @@ func _init(settings: ClassicDefenseConfig) -> void:
 	seconds = config.preparation_seconds
 	sun = config.starting_sun
 	quota = config.waves[0].quota
+	used.resize(config.waves.size())
+	expired.resize(config.waves.size())
 
 
 ## 生成 [param plants] 阵营零基 [param wave_index] 的可选阵容，只列出已实现同步且在规则池内的角色。
@@ -152,6 +158,7 @@ func advance(delta: float) -> void:
 		deployed.clear()
 		zombie_cd.clear()
 	if phase == Phase.Deploying and (quota == 0 or (config.waves[wave].deployment_seconds > 0.0 and seconds <= 0.0)):
+		expired[wave] = quota
 		phase = Phase.Clearing
 		seconds = 0.0
 		quota = 0
@@ -238,8 +245,12 @@ func _deploy(id: CharacterRegistry.ZombieType, lane: int) -> String:
 	if not _field.deploy(id, lane):
 		return "该行无法投放"
 	quota -= 1
+	used[wave] += 1
 	deployed[id] = count + 1
 	zombie_cd[id] = rule.cooldown_seconds
+	# 最后一个名额在本次可靠回执里就应显示为清场，不能再出现一帧可投放。
+	if quota == 0:
+		advance(0.0)
 	return ""
 
 
@@ -260,5 +271,6 @@ func snapshot() -> Dictionary:
 	return {
 		"phase": phase, "wave": wave, "seconds": seconds, "quota": quota, "sun": sun,
 		"plants": plant_cd.duplicate(), "zombies": zombie_cd.duplicate(), "deployed": deployed.duplicate(),
+		"used": used.duplicate(), "expired": expired.duplicate(), "alive": _field.zombie_manager.curr_zombie_num,
 		"winner": winner,
 	}

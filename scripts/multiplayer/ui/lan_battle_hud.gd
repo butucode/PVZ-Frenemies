@@ -66,6 +66,13 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 
 ## 用主机确认的 [param state] 和 [param entities] 刷新画面，不自行计算剩余资源。
 func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
+	if not _state.is_empty() and _state.phase != state.phase:
+		if state.phase == LanDefenseRules.Phase.Clearing:
+			tell("投放时间已到，剩余僵尸继续进攻" if state.expired[state.wave] > 0 else "本波已全部投放，等待清场")
+		elif state.phase == LanDefenseRules.Phase.Resting:
+			tell("防守成功，第 %d 波即将开始" % (state.wave + 2))
+		elif state.phase == LanDefenseRules.Phase.Deploying:
+			tell("第 %d 波开始，僵尸可以投放了" % (state.wave + 1))
 	if _state.is_empty() or state.wave != _state.wave:
 		_selected = -1
 		_cards = _rules.deck(_plants, state.wave)
@@ -80,6 +87,8 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 			icon.position = Vector2(_slot(index).get_center().x, 29)
 			add_child(icon)
 			_icons.append(icon)
+	if not _plants and state.phase != LanDefenseRules.Phase.Deploying:
+		_selected = -1
 	if not _state.is_empty() and state.sun > _state.sun and _plants:
 		SoundManager.play_other_SFX("points")
 	_state = state
@@ -111,6 +120,21 @@ func _slot(index: int) -> Rect2:
 ## [param index] 对应的卡槽被再次点击时取消，超出实际卡数时忽略。
 func _select(index: int) -> void:
 	if index >= 0 and index < _cards.size() and not _confirm_exit and not _finished():
+		if not _plants and _state.phase != LanDefenseRules.Phase.Deploying:
+			tell("请等进攻阶段开始后再投放")
+			return
+		# 预先提示不可用卡牌，主机仍然独立执行同一操作的完整校验。
+		var id := _cards[index].content_id
+		var cd: float = (_state.plants if _plants else _state.zombies).get(id, 0.0) # 快照中的剩余秒数。
+		if cd > 0.0:
+			tell("冷却还剩 %d 秒" % ceili(cd))
+			return
+		if _plants and _state.sun < CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]:
+			tell("阳光不足")
+			return
+		if not _plants and _remaining(id) <= 0:
+			tell("该兵种本波已用完")
+			return
 		_selected = -1 if _selected == index else index
 		queue_redraw()
 
@@ -239,6 +263,13 @@ func _draw_field() -> void:
 		draw_rect(Rect2(pos + Vector2.ONE, Vector2(38.0 * maxi(0, hp) / maximum, 3)), Color.GREEN_YELLOW if plant else Color.SALMON)
 
 
+## 兵种 [param id] 同时受到整波名额和单兵种上限限制，返回当前还能投放的次数。
+func _remaining(id: int) -> int:
+	# 只读取当前波的额度和使用记录。
+	var wave := _rules.config.waves[_state.wave]
+	return mini(_state.quota, wave.get_rule(id).capacity(wave.quota) - _state.deployed.get(id, 0))
+
+
 ## 绘制 [param index] 的费用或剩余名额，冷却秒数优先显示。
 func _draw_card(index: int) -> void:
 	# 使用卡牌身份查询本机已校验的配置。
@@ -249,9 +280,7 @@ func _draw_card(index: int) -> void:
 	if _plants:
 		value = CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]
 	else:
-		# 同时受整波名额和兵种上限限制。
-		var wave := _rules.config.waves[_state.wave]
-		value = mini(_state.quota, wave.get_rule(id).capacity(wave.quota) - _state.deployed.get(id, 0))
+		value = _remaining(id)
 	# 变暗仅为提示，最终能否使用由主机判断。
 	var locked: bool = cooldown > 0.0 or (_state.sun < value if _plants else value <= 0 or _state.phase != LanDefenseRules.Phase.Deploying)
 	_icons[index].modulate = Color("#929292") if locked else Color.WHITE
@@ -259,6 +288,21 @@ func _draw_card(index: int) -> void:
 	draw_rect(area, GOLD if _selected == index else Color("#754d31"), false, 3)
 	_label(Rect2(area.position + Vector2(0, 44), Vector2(area.size.x, 18)),
 			"%d秒" % ceili(cooldown) if cooldown > 0.0 else (str(value) if _plants else "×%d" % value), 15, INK)
+
+
+## 在房屋左侧显示三波实际投放进度。剩余名额与场上存活数分开显示，清场中仍有可能进屋。
+func _draw_progress() -> void:
+	draw_rect(Rect2(8, 89, 131, 158), Color("#30271be6"))
+	_label(Rect2(9, 94, 129, 24), "投放进度", 17, GOLD)
+	# 绿色为已花费名额，灰色为超时收回的名额。
+	for page: int in range(_rules.config.waves.size()):
+		# 进度按该波的固定总额度计算。
+		var limit := _rules.config.waves[page].quota
+		var top := 119 + page * 29 # 每一行的纵向起点。
+		_label(Rect2(11, top, 125, 20), "第%d波    %d/%d" % [page + 1, _state.used[page], limit], 14, GOLD if page == _state.wave else Color.WHITE)
+		draw_rect(Rect2(19, top + 21, 109, 4), Color("#897a68"))
+		draw_rect(Rect2(19, top + 21, 109.0 * _state.used[page] / limit, 4), Color("#98d55a"))
+	_label(Rect2(9, 211, 129, 25), "场上 %d 只" % _state.alive, 17, Color.WHITE)
 
 
 ## 顶栏、场地指示及独立的加载、退出和结算提示。对局结束后保留最终场地。
@@ -273,6 +317,7 @@ func _draw() -> void:
 	if _state.is_empty():
 		_label(Rect2(200, 12, 670, 54), "正在等待双方进入草坪…", 22)
 	else:
+		_draw_progress()
 		_label(Rect2(4, 35, 101, 31), "阳光 %d" % _state.sun if _plants else "名额 %d" % _state.quota, 18, GOLD)
 		# 按玩家实际出战顺序显示卡牌。
 		for index: int in range(_cards.size()):
