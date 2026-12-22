@@ -1,0 +1,167 @@
+[gd_resource type="Resource" script_class="ClassicDefenseConfig" format=3 uid="uid://b8uio65br7wio"]
+
+[ext_resource type="Script" uid="uid://bb5xvmpfhydep" path="res://scripts/multiplayer/resources/classic_defense_config.gd" id="config"]
+[ext_resource type="Script" uid="uid://bsns4mhjp52by" path="res://scripts/multiplayer/resources/defense_wave_config.gd" id="wave"]
+[ext_resource type="Script" uid="uid://boksag174ewfn" path="res://scripts/multiplayer/resources/zombie_deployment_rule.gd" id="rule"]
+
+[sub_resource type="Resource" id="Rule_1_Norm"]
+resource_name = "普通"
+script = ExtResource("rule")
+zombie_type = 1
+cooldown_seconds = 2.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_1_Cone"]
+resource_name = "路障"
+script = ExtResource("rule")
+zombie_type = 3
+cooldown_seconds = 4.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_1_Paper"]
+resource_name = "读报"
+script = ExtResource("rule")
+zombie_type = 6
+cooldown_seconds = 4.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Wave_1"]
+resource_name = "第1波"
+script = ExtResource("wave")
+quota = 15
+card_slots = 3
+deployment_seconds = 120.0
+candidates = Array[ExtResource("rule")]([SubResource("Rule_1_Norm"), SubResource("Rule_1_Cone"), SubResource("Rule_1_Paper")])
+
+[sub_resource type="Resource" id="Rule_2_Norm"]
+resource_name = "普通"
+script = ExtResource("rule")
+zombie_type = 1
+cooldown_seconds = 2.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_2_Cone"]
+resource_name = "路障"
+script = ExtResource("rule")
+zombie_type = 3
+cooldown_seconds = 4.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_2_Paper"]
+resource_name = "读报"
+script = ExtResource("rule")
+zombie_type = 6
+cooldown_seconds = 4.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_2_Bucket"]
+resource_name = "铁桶"
+script = ExtResource("rule")
+zombie_type = 5
+cooldown_seconds = 8.0
+max_deployments = 10
+
+[sub_resource type="Resource" id="Rule_2_Pole"]
+resource_name = "撑杆跳"
+script = ExtResource("rule")
+zombie_type = 4
+cooldown_seconds = 10.0
+max_deployments = 8
+
+[sub_resource type="Resource" id="Rule_2_Screen"]
+resource_name = "铁栅门"
+script = ExtResource("rule")
+zombie_type = 7
+cooldown_seconds = 10.0
+max_deployments = 8
+
+[sub_resource type="Resource" id="Wave_2"]
+resource_name = "第2波"
+script = ExtResource("wave")
+quota = 25
+card_slots = 5
+deployment_seconds = 150.0
+candidates = Array[ExtResource("rule")]([SubResource("Rule_2_Norm"), SubResource("Rule_2_Cone"), SubResource("Rule_2_Paper"), SubResource("Rule_2_Bucket"), SubResource("Rule_2_Pole"), SubResource("Rule_2_Screen")])
+
+[sub_resource type="Resource" id="Rule_3_Norm"]
+resource_name = "普通"
+script = ExtResource("rule")
+zombie_type = 1
+cooldown_seconds = 2.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_3_Cone"]
+resource_name = "路障"
+script = ExtResource("rule")
+zombie_type = 3
+cooldown_seconds = 4.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_3_Paper"]
+resource_name = "读报"
+script = ExtResource("rule")
+zombie_type = 6
+cooldown_seconds = 4.0
+max_deployments = 0
+
+[sub_resource type="Resource" id="Rule_3_Bucket"]
+resource_name = "铁桶"
+script = ExtResource("rule")
+zombie_type = 5
+cooldown_seconds = 8.0
+max_deployments = 10
+
+[sub_resource type="Resource" id="Rule_3_Pole"]
+resource_name = "撑杆跳"
+script = ExtResource("rule")
+zombie_type = 4
+cooldown_seconds = 10.0
+max_deployments = 8
+
+[sub_resource type="Resource" id="Rule_3_Screen"]
+resource_name = "铁栅门"
+script = ExtResource("rule")
+zombie_type = 7
+cooldown_seconds = 10.0
+max_deployments = 8
+
+[sub_resource type="Resource" id="Rule_3_Football"]
+resource_name = "橄榄球"
+script = ExtResource("rule")
+zombie_type = 8
+cooldown_seconds = 15.0
+max_deployments = 5
+
+[sub_resource type="Resource" id="Rule_3_Ladder"]
+resource_name = "梯子"
+script = ExtResource("rule")
+zombie_type = 22
+cooldown_seconds = 12.0
+max_deployments = 5
+
+[sub_resource type="Resource" id="Rule_3_Gargantuar"]
+resource_name = "巨人"
+script = ExtResource("rule")
+zombie_type = 24
+cooldown_seconds = 30.0
+max_deployments = 3
+
+[sub_resource type="Resource" id="Wave_3"]
+resource_name = "第3波"
+script = ExtResource("wave")
+quota = 40
+card_slots = 7
+deployment_seconds = 180.0
+candidates = Array[ExtResource("rule")]([SubResource("Rule_3_Norm"), SubResource("Rule_3_Cone"), SubResource("Rule_3_Paper"), SubResource("Rule_3_Bucket"), SubResource("Rule_3_Pole"), SubResource("Rule_3_Screen"), SubResource("Rule_3_Football"), SubResource("Rule_3_Ladder"), SubResource("Rule_3_Gargantuar")])
+
+[resource]
+script = ExtResource("config")
+display_name = "经典攻防战"
+starting_sun = 50
+lawn_mowers = true
+plant_slots = 10
+plant_pool = Array[int]([1, 2, 3, 4, 5, 6, 7, 8, 18, 19, 21, 22, 23, 24])
+allow_imitater = false
+preparation_seconds = 15.0
+intermission_seconds = 10.0
+waves = Array[ExtResource("wave")]([SubResource("Wave_1"), SubResource("Wave_2"), SubResource("Wave_3")])
