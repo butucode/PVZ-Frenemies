@@ -1,4 +1,4 @@
-## 经典攻防战的主机规则。两端从相同配置生成基础卡组，只有主机推进时间和修改资源。
+## 经典攻防战的主机规则。两端从相同配置生成候选，只有主机锁定阵容、推进时间和修改资源。
 extends RefCounted
 class_name LanDefenseRules
 
@@ -103,7 +103,7 @@ func pool(plants: bool, wave_index: int) -> PackedInt32Array:
 ## [param plants] 为本机阵营，[param choices] 为各页按选择顺序排列的整数编号。
 ## 依据本地卡池还原引用，非法结构返回空数组，不接受远端资源或脚本。
 func decode(plants: bool, choices: Array) -> Array[Array]:
-	# 每套阵容独立校验，拒绝空页、错页及超过卡槽的超长数组。
+	# 解码时限制页数和候选数量，卡槽上限、空页和重复角色由对局层校验。
 	var result: Array[Array] = []
 	if choices.size() != (1 if plants else config.waves.size()):
 		return []

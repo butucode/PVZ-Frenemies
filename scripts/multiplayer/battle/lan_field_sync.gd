@@ -6,7 +6,7 @@ class_name LanFieldSync
 enum Slot {
 	ID, ## 本局唯一正整数，不传递引擎对象编号。
 	KIND, ## 视觉实例种类。
-	TYPE, ## 角色注册表编号，非角色为 0。
+	TYPE, ## 角色或弹丸注册表编号，其他种类为 0。
 	X, ## 世界横坐标。
 	Y, ## 世界纵坐标。
 	LANE, ## 零基行号，阳光为 -1。
@@ -80,7 +80,7 @@ func find_sun(id: int) -> Sun:
 func capture() -> PackedInt32Array:
 	# 单帧只传整数记录，不序列化节点、资源和场景路径。
 	var data := PackedInt32Array()
-	# 植物格子按行枚举，基础卡组只占用普通植物层。
+	# 植物格子按行枚举，前院卡组占用普通植物层，梯子单独记录。
 	for row: Array in _field.plant_cell_manager.all_plant_cells:
 		# 已被吃掉的植物引用可能尚未从格子中清除。
 		for cell: PlantCell in row:
@@ -305,7 +305,7 @@ func _visual_library(source: AnimationLibrary) -> AnimationLibrary:
 
 ## 根据 [param data] 中 [param offset] 处的生命值与动作标记校正 [param view]，不调用伤害接口。
 func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
-	# 同一标记在不同行为对象上分别表示啃食或小推车移动。
+	# 同一整数打包攻击、技能、携带物和减速标记。
 	var flags := data[offset + Slot.ACTION]
 	var active := (flags & Motion.Attack) != 0 # 攻击或已启动的小推车。
 	var skill := (flags & Motion.Skill) != 0 # 兵种或植物专属动作。

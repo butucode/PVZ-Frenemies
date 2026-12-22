@@ -48,8 +48,11 @@ func _ready() -> void:
 	create_sun_timer.base_wait_time = create_interval
 	owner_update_speed(GlobalUtils.get_dic_product(owner.influence_speed_factors))
 	# 联机前院挂在大厅下，生产组件须属于真实战场，图鉴等展示场景仍不启动计时。
-	if not get_tree().current_scene is MainGameManager and not (is_instance_valid(Global.main_game) and Global.main_game.is_ancestor_of(self)):
-		return
+	if not get_tree().current_scene is MainGameManager:
+		if not is_instance_valid(Global.main_game) or not Global.main_game.is_ancestor_of(self):
+			return
+		if not owner is Plant000Base or owner.character_init_type != Character000Base.E_CharacterInitType.IsNorm:
+			return
 	create_sun_timer.start_scaled()
 
 	EventBus.subscribe("main_game_progress_update", _on_main_game_progress_update)

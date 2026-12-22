@@ -1,5 +1,5 @@
 ## 双人局域网房间。房主确认成员、准备状态及阵营，客户端只提交本人的入房和准备请求。
-## 独立的多人接口只管理大厅场景，退出时释放连接和对局引用。
+## 独立的多人接口管理大厅及其战场子树，退出时释放连接和对局引用。
 extends Node
 class_name LanRoom
 
@@ -54,6 +54,8 @@ var active_match: BattleModeBase
 var match_number := 0
 ## 返回大厅或对方离开时显示的说明；正常连接时为空。
 var notice: String = ""
+## 客机是否已完成底层连接，用于区分地址不可达与等待规则确认两类超时。
+var checking_rules := false
 
 ## 在大厅子树内收发可靠消息，保留场景树默认多人接口。
 var _api := SceneMultiplayer.new()
@@ -128,6 +130,7 @@ func open_room(host: bool, ip: String, udp_port: int, nickname: String) -> Strin
 		phase = Phase.Connecting
 		_timeout.start(JOIN_TIMEOUT)
 	_api.multiplayer_peer = peer
+	print("[LAN] ", "正在监听" if host else "请求连接", "，协议 ", PROTOCOL_VERSION, "，端口 ", port)
 	room_changed.emit()
 	return ""
 
@@ -148,12 +151,20 @@ func _on_peer_connected(id: int) -> void:
 		return
 	_pending_id = id
 	_timeout.start(JOIN_TIMEOUT)
+	print("[LAN] 客机已连接，等待规则核对")
 
 
 ## 客机建立连接后发送自己的昵称、协议版本和规则，等待首份房间状态。
 func _on_connected() -> void:
 	if phase == Phase.Connecting:
-		_request_join.rpc_id(HOST_ID, _nickname, PROTOCOL_VERSION, mode_config.get_mode_id(), mode_config.get_room_rules())
+		checking_rules = true
+		_timeout.start(JOIN_TIMEOUT)
+		room_changed.emit()
+		print("[LAN] 已连接房主，正在核对规则")
+		# 传输已连接时仍可能出现消息发送失败，直接返回明确的错误原因。
+		var result := rpc_id(HOST_ID, &"_request_join", _nickname, PROTOCOL_VERSION, mode_config.get_mode_id(), mode_config.get_room_rules())
+		if result != OK:
+			leave_room.call_deferred("无法发送入房请求，请重试。")
 
 
 ## 房主按实际发送者确认 [param nickname]、[param version]、[param mode_id] 和 [param rules]。
@@ -172,6 +183,7 @@ func _request_join(nickname: String, version: int, mode_id: StringName, rules: P
 	guest_id = sender
 	guest_name = _display_name(nickname)
 	notice = ""
+	print("[LAN] 规则核对通过，等待双方准备")
 	_publish()
 
 
@@ -235,6 +247,7 @@ func _receive_room(id: int, host_label: String, guest_label: String, host_confir
 	if defender not in [0, HOST_ID, id] or (defender != 0) != (host_confirmed and guest_confirmed):
 		return
 	_timeout.stop()
+	checking_rules = false
 	guest_id = id
 	host_name = _display_name(host_label)
 	guest_name = _display_name(guest_label)
@@ -250,6 +263,7 @@ func _receive_room(id: int, host_label: String, guest_label: String, host_confir
 func _notify_state() -> void:
 	room_changed.emit()
 	if phase == Phase.Assigned:
+		print("[LAN] 第 ", match_number, " 局阵营已分配，进入选卡")
 		factions_assigned.emit(plant_id, guest_id if plant_id == HOST_ID else HOST_ID)
 
 
@@ -304,7 +318,7 @@ func _on_server_disconnected() -> void:
 ## 建连超时仅清理未确认的连接，已就绪的房主继续等待新玩家。
 func _on_timeout() -> void:
 	if phase == Phase.Connecting:
-		leave_room("连接超时，请检查房主 IP、端口和房间空位。")
+		leave_room("已连上房主，但规则核对超时。" if checking_rules else "未连上房主，请检查 IP、端口和房间空位。")
 	elif is_host and _pending_id != 0:
 		_api.disconnect_peer(_pending_id)
 		_pending_id = 0
@@ -312,6 +326,7 @@ func _on_timeout() -> void:
 
 ## 离开房间并刷新界面；[param message] 为空时表示主动退出或取消连接。
 func leave_room(message: String = "") -> void:
+	print("[LAN] ", "已离开房间" if message.is_empty() else message)
 	_close()
 	notice = message
 	room_changed.emit()
@@ -319,6 +334,7 @@ func leave_room(message: String = "") -> void:
 
 ## 清除与上一位客机相关的全部状态，保留房主昵称和监听地址。
 func _clear_seats() -> void:
+	checking_rules = false
 	match_number = 0
 	_pending_id = 0
 	guest_id = 0

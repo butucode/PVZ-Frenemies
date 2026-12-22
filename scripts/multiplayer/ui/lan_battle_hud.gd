@@ -52,8 +52,24 @@ var _entities := PackedInt32Array()
 var _cards: Array[ResourceCardReference] = []
 ## 按槽位存放静态角色缩略图，不触发动画或战斗。
 var _icons: Array[Node2D] = []
-## 已选卡槽下标，-1 代表空手。
-var _selected := -1
+## 选卡时的落点虚影，切换卡牌及取消选择时回收。
+var _preview: Node2D
+## 已选卡槽下标，-1 代表空手，铲子使用 [constant TOOL]。
+var _selected := -1:
+	set(value):
+		if value == _selected:
+			return
+		_selected = value
+		if is_instance_valid(_preview):
+			_preview.hide()
+			_preview.queue_free()
+			_preview = null
+		if _selected >= 0:
+			_preview = AllCards.create_static_preview(_cards[_selected])
+			_preview.modulate.a = 0.62
+			_preview.scale = Vector2.ONE * (1.85 if _plants else 2.1)
+			add_child(_preview)
+			_position_preview()
 ## 是否正等待退出确认，弹窗不暂停联机对局。
 var _confirm_exit := false
 ## 仅本机可见的操作反馈。
@@ -64,6 +80,17 @@ var _notice_end := 0
 var _mine_again := false
 ## 对手已同意时显示邀请提示。
 var _opponent_again := false
+## 暂时未收到主机帧时保留原场景，禁止积压陈旧操作。
+var _stalled := false
+
+
+## 按 [param stalled] 显示或取消网络等待提示。掉线时清空手持卡以免恢复后误触。
+func show_stall(stalled: bool) -> void:
+	if _stalled != stalled:
+		_stalled = stalled
+		if stalled:
+			_selected = -1
+		queue_redraw()
 
 
 ## 根据房主确认的本人意愿 [param mine] 以及对手意愿 [param other] 更新结算按钮。
@@ -83,6 +110,8 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 
 ## 用主机确认的 [param state] 和 [param entities] 刷新画面，不自行计算剩余资源。
 func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
+	if state.phase == LanDefenseRules.Phase.Finished:
+		_selected = -1
 	if not _state.is_empty() and _state.phase != state.phase:
 		if state.phase == LanDefenseRules.Phase.Clearing:
 			tell("投放时间已到，剩余僵尸继续进攻" if state.expired[state.wave] > 0 else "本波已全部投放，等待清场")
@@ -127,7 +156,7 @@ func _finished() -> bool:
 	return not _state.is_empty() and _state.phase == LanDefenseRules.Phase.Finished
 
 
-## 返回 [param index] 对应的逻辑区域，超过十张时压缩间距。
+## 返回 [param index] 对应的逻辑区域，按可用空间和卡数调整间距。
 func _slot(index: int) -> Rect2:
 	# 卡槽区右侧保留波次、计时和退出操作。
 	var step := minf(66.0, (544.0 if _plants else 604.0) / maxi(1, _cards.size()))
@@ -136,7 +165,7 @@ func _slot(index: int) -> Rect2:
 
 ## [param index] 对应的卡槽被再次点击时取消，超出实际卡数时忽略。
 func _select(index: int) -> void:
-	if index >= 0 and index < _cards.size() and not _confirm_exit and not _finished():
+	if index >= 0 and index < _cards.size() and not _confirm_exit and not _finished() and not _stalled:
 		if not _plants and _state.phase != LanDefenseRules.Phase.Deploying:
 			tell("请等进攻阶段开始后再投放")
 			return
@@ -167,7 +196,7 @@ func _input(event: InputEvent) -> void:
 			else:
 				_confirm_exit = not _confirm_exit
 			queue_redraw()
-		elif event.keycode == KEY_S and _plants and not _confirm_exit and not _finished():
+		elif event.keycode == KEY_S and _plants and not _confirm_exit and not _finished() and not _stalled:
 			_selected = -1 if _selected == TOOL else TOOL
 			queue_redraw()
 		elif event.keycode >= KEY_0 and event.keycode <= KEY_9:
@@ -180,6 +209,7 @@ func _input(event: InputEvent) -> void:
 ## 将鼠标 [param event] 转换为操作意图。右键取消，左键优先拾取阳光，其次使用选中的卡。
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		_position_preview()
 		queue_redraw()
 	if not event is InputEventMouseButton or not event.pressed:
 		return
@@ -211,7 +241,7 @@ func _click(point: Vector2) -> void:
 		_confirm_exit = true
 		queue_redraw()
 		return
-	if _state.is_empty():
+	if _state.is_empty() or _stalled:
 		return
 	# 在顶部卡槽选取角色。
 	for index: int in range(_cards.size()):
@@ -246,6 +276,19 @@ func _click(point: Vector2) -> void:
 		_selected = -1
 		command.emit(Action.Plant if _plants else Action.Deploy, id, target, _state.wave)
 		queue_redraw()
+
+
+## 预览植物格子或目标行的入场方向，实际出生点及格子占用由主机确认。
+func _position_preview() -> void:
+	if not is_instance_valid(_preview):
+		return
+	# 虚影只在有效草坪范围显示，避免遮挡操作区。
+	var target := _field.hit_cell(get_local_mouse_position(), not _plants)
+	_preview.visible = target.x >= 0
+	if _preview.visible:
+		_preview.position = _field.screen_rect(target).get_center()
+		if not _plants:
+			_preview.position.x = size.x - 50
 
 
 ## 将实体记录 [param offset] 的世界位置换算到当前 HUD，兼容前院相机偏移。
@@ -309,6 +352,10 @@ func _draw_card(index: int) -> void:
 	_icons[index].modulate = Color("#929292") if locked else Color.WHITE
 	draw_rect(area, Color("#988873") if locked else Color("#f3dda1"))
 	draw_rect(area, GOLD if _selected == index else Color("#754d31"), false, 3)
+	if _selected == index:
+		draw_rect(Rect2(area.position.x, 69, area.size.x, 5), GOLD)
+	elif not locked and area.has_point(get_local_mouse_position()):
+		draw_rect(area, Color("#fbf4c9"), false, 2)
 	_label(Rect2(area.position + Vector2(0, 44), Vector2(area.size.x, 18)),
 			"%d秒" % ceili(cooldown) if cooldown > 0.0 else (str(value) if _plants else "×%d" % value), 15, INK)
 
@@ -317,7 +364,7 @@ func _draw_card(index: int) -> void:
 func _draw_progress() -> void:
 	draw_rect(Rect2(8, 89, 131, 158), Color("#30271be6"))
 	_label(Rect2(9, 94, 129, 24), "投放进度", 17, GOLD)
-	# 绿色为已花费名额，灰色为超时收回的名额。
+	# 绿色为已经投放的名额，未用或超时收回的部分保持灰色。
 	for page: int in range(_rules.config.waves.size()):
 		# 进度按该波的固定总额度计算。
 		var limit := _rules.config.waves[page].quota
@@ -352,9 +399,9 @@ func _draw() -> void:
 		var clock := "  %d秒" % ceili(_state.seconds) if _state.seconds > 0.0 else ""
 		_label(Rect2(722, 5, 242, 32), "第 %d/%d 波   %s%s" % [_state.wave + 1, _rules.config.waves.size(), PHASE_NAMES[_state.phase], clock], 19, GOLD)
 		_label(Rect2(722, 39, 242, 25), "点格种植 · 点击阳光收取" if _plants else "选择卡牌 · 点击整行投放", 15)
-	if Time.get_ticks_msec() < _notice_end:
+	if _stalled or Time.get_ticks_msec() < _notice_end:
 		draw_rect(Rect2(337, 83, 392, 35), Color("#442515ee"))
-		_label(Rect2(337, 83, 392, 35), _notice, 18, GOLD)
+		_label(Rect2(337, 83, 392, 35), "连接不稳定，等待房主同步…" if _stalled else _notice, 18, GOLD)
 	if _finished() or _confirm_exit:
 		draw_rect(Rect2(0, 75, size.x, size.y - 75), Color(0, 0, 0, 0.45))
 		draw_rect(Rect2(313, 204, 440, 204), Color("#422e22"))

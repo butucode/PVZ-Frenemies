@@ -4,6 +4,10 @@ class_name LanBattle
 
 ## 继承单机前院布局的专用场景，切换时保留大厅子树和网络接口。
 const FIELD_SCENE := preload("res://scenes/multiplayer/lan_front_field.tscn")
+## 预加载选卡脚本，进入战场前就能解析完整的界面依赖。
+const PICKER := preload("res://scripts/multiplayer/ui/lan_loadout_panel.gd")
+## 当客机连续收不到快照时停止发送新动作，短时丢包留给下一张完整快照恢复。
+const STALL_SECONDS := 2.0
 ## 两次完整状态同步的目标间隔，单位为游戏秒。
 const FRAME_INTERVAL := 1.0 / 15.0
 ## 等待草坪加载确认的最长秒数，避免对端资源缺失时留在空战场。
@@ -14,7 +18,7 @@ const LOAD_TIMEOUT := 20.0
 ## 操作与显示界面，不参与伤害和胜负计算。
 @onready var _hud: LanBattleHUD = $HUD/BattleHUD
 ## 开局选卡时暂时挂在操作层，锁定后销毁。
-var _picker: LanLoadoutPanel
+var _picker: PICKER
 ## 此局的前院实例，客机只有地形和展示角色。
 var _field: LanFrontField
 ## 主机使用的战斗规则，客机只读取卡组参数。
@@ -35,6 +39,8 @@ var _request_number := 0
 var _host_again := false
 ## 客机投票只由已经入房的连接本人发出。
 var _guest_again := false
+## 客机距上一份有效战斗快照经过的游戏秒数；开始和恢复连接时归零。
+var _silence := 0.0
 
 
 ## 双方独立选卡，只有本机确认后的编号发给房主，尚未确认的草稿不出本机。
@@ -46,7 +52,8 @@ func _ready() -> void:
 	_rules = LanDefenseRules.new(config)
 	_hud.hide()
 	_hud.set_process_input(false)
-	_picker = LanLoadoutPanel.new()
+	SoundManager.play_bgm_if_changed(preload("res://assets/audio/BGM/choose_card.mp3"))
+	_picker = PICKER.new()
 	$HUD.add_child(_picker)
 	_picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_picker.submitted.connect(_submit_mine)
@@ -101,6 +108,7 @@ func _begin_loading() -> void:
 
 ## 进入前院前保存本机手牌并移除选卡界面，两端都就绪后才开始计时。
 func _enter_field() -> void:
+	print("[LAN] 双方阵容已锁定，正在加载前院")
 	_rules.remember(_picker.plants, _picker.pages)
 	_picker.hide()
 	_picker.queue_free()
@@ -116,6 +124,7 @@ func _enter_field() -> void:
 		_field.game_para.monster_mode = ConstLevelData.E_MonsterMode.Null
 		_field.game_para.is_zombie_can_home = false
 	add_child(_field)
+	SoundManager.play_bgm_if_changed(load(ConstLevelData.GameBGMMap[_field.game_para.game_BGM]) as AudioStream)
 	_sync = LanFieldSync.new(_field)
 	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
 	_hud.command.connect(_send_command)
@@ -145,6 +154,13 @@ func _physics_process(delta: float) -> void:
 			_room.leave_room.call_deferred("战场加载超时，已返回大厅。")
 		return
 	if not _room.is_host:
+		_silence += delta
+		if _silence >= LOAD_TIMEOUT:
+			_room.leave_room.call_deferred("长时间未收到战斗状态，已返回大厅。")
+			return
+		if _silence >= STALL_SECONDS:
+			_hud.show_stall(true)
+			return
 		_sync.interpolate(delta)
 		return
 	# 即使在物理帧之间收到进屋事件，也要确保发出可靠终局帧。
@@ -160,7 +176,7 @@ func _physics_process(delta: float) -> void:
 ## 从本地操作层接收 [param action]、角色或阳光编号 [param id]、行列 [param target] 和波次 [param wave]。
 ## 主机也走同一校验路径，客机不在本地扣费或生成角色。
 func _send_command(action: int, id: int, target: Vector2i, wave: int) -> void:
-	if not _running or _ended:
+	if not _running or _ended or _silence >= STALL_SECONDS:
 		return
 	if _room.is_host:
 		_execute(LanRoom.HOST_ID, action, id, target, wave)
@@ -239,6 +255,8 @@ func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 	if _room.is_host or _ended or _field == null or state.match_number != _room.match_number \
 			or serial <= _frame or entities.size() % LanFieldSync.Slot.SIZE != 0:
 		return
+	_silence = 0.0
+	_hud.show_stall(false)
 	_running = true
 	_frame = serial
 	_sync.display(entities, state.phase == LanDefenseRules.Phase.Finished)
@@ -247,8 +265,11 @@ func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 
 ## 刷新 [param state] 与 [param entities]。终局只冻结本场草坪，房间网络和退出操作继续可用。
 func _show(state: Dictionary, entities: PackedInt32Array) -> void:
+	if _frame == 1:
+		print("[LAN] 开始同步战场")
 	_hud.refresh(state, entities)
 	if state.phase == LanDefenseRules.Phase.Finished:
+		print("[LAN] 对战结束，局号 ", _room.match_number, "，波次 ", state.wave + 1, "，获胜阵营 ", state.winner)
 		_ended = true
 		_running = false
 		_field.main_game_progress = MainGameManager.E_MainGameProgress.GAME_OVER

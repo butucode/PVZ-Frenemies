@@ -86,6 +86,7 @@ func _exit_battle() -> void:
 	_battle = null
 	$Board.show()
 	$Lawn.show()
+	SoundManager.play_bgm_if_changed(preload("res://assets/audio/BGM/start_menu_bgm.mp3"))
 
 
 ## 多网卡机器可手动选择监听地址，优先展示常见家庭网络，末尾保留同机双开选项。
@@ -172,9 +173,12 @@ func _refresh() -> void:
 	_local_ip.disabled = connecting
 	_remote_ip.editable = not connecting
 	_port.editable = not connecting
+	_ready_button.disabled = _room.phase != LanRoom.Phase.Waiting or _room.guest_id == 0
 	if _setup.visible:
 		_back.text = "取消连接" if connecting else "返回主菜单"
-		if connecting:
+		if connecting and _room.checking_rules:
+			_show_status("已连接，正在核对双方的玩法配置…")
+		elif connecting:
 			_show_status("正在连接 %s:%d …" % [_room.address, _room.port])
 		elif not _room.notice.is_empty():
 			_show_status(_room.notice, true)
@@ -190,7 +194,6 @@ func _refresh() -> void:
 	_host_name.text = _room.host_name
 	_guest_name.text = _room.guest_name
 	_ready_button.visible = _room.phase == LanRoom.Phase.Waiting
-	_ready_button.disabled = _room.guest_id == 0
 	# 本机所在席位的确认状态，只有双方未锁定时可以取消准备。
 	var confirmed := _room.host_ready if _room.is_host else _room.guest_ready
 	_ready_button.text = "取消准备" if confirmed else "准备"

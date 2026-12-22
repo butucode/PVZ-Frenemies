@@ -42,9 +42,15 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	_rules = rules
 	plants = is_plant
 	Global.global_read_data.ensure_almanac_loaded()
-	# 开局只为每页推荐前三张，推荐不代表锁定。
+	# 默认推荐射手、向日葵与坚果，卡池调整后优先保留可选项。
 	for page: int in range(1 if plants else rules.config.waves.size()):
-		pages.append(rules.pool(plants, page).slice(0, mini(3, _limit(page))))
+		# 进攻方按每波候选顺序推荐基础角色。
+		var candidates := rules.pool(plants, page)
+		var initial := candidates.slice(0, mini(3, _limit(page))) # 最多预选三种，提交前可取消。
+		if plants and initial.size() == 3 and candidates.has(CharacterRegistry.PlantType.P004WallNut) \
+				and not initial.has(CharacterRegistry.PlantType.P004WallNut):
+			initial[2] = CharacterRegistry.PlantType.P004WallNut
+		pages.append(initial)
 	_open(0)
 
 
@@ -115,8 +121,17 @@ func _submit() -> void:
 	submitted.emit(pages.duplicate(true))
 
 
+## 选卡期间按 [param event] 中的 Esc 返回大厅，不把按键交给隐藏的房间界面。
+func _unhandled_input(event: InputEvent) -> void:
+	if is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		leave.emit()
+
+
 ## 处理 [param event] 中的点选和确认。等待期间仍可主动离开房间。
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		queue_redraw()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		_click(event.position)
 
@@ -192,6 +207,8 @@ func _draw() -> void:
 		var slot: int = pages[_page].find(id) # 当前卡片在本页出战卡组的位置。
 		draw_rect(area, Color("#e2efb0") if slot >= 0 else Color("#beab8e"))
 		draw_rect(area, Color("#94c94d") if slot >= 0 else Color("#85664d"), false, 3)
+		if not _locked and area.has_point(get_local_mouse_position()):
+			draw_rect(area.grow(2), GOLD, false, 2)
 		if slot >= 0:
 			draw_circle(area.position + Vector2(14, 14), 12, Color("#507520"))
 			_label(Rect2(area.position, Vector2(28, 28)), str(slot + 1), 15, Color.WHITE)
