@@ -31,6 +31,10 @@ var _wait := LOAD_TIMEOUT
 var _frame := 0
 ## 客机最新发出或主机最新处理的请求序号，重复请求不执行。
 var _request_number := 0
+## 两名玩家分别确认再来一局，仅房主统计。
+var _host_again := false
+## 客机投票只由已经入房的连接本人发出。
+var _guest_again := false
 
 
 ## 双方独立选卡，只有本机确认后的编号发给房主，尚未确认的草稿不出本机。
@@ -116,6 +120,7 @@ func _enter_field() -> void:
 	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
 	_hud.command.connect(_send_command)
 	_hud.leave.connect(_room.leave_room, CONNECT_DEFERRED)
+	_hud.rematch.connect(_vote_again)
 	if not _room.is_host:
 		_loaded.rpc_id(LanRoom.HOST_ID)
 
@@ -208,6 +213,7 @@ func _publish(confirmed: bool) -> void:
 	_wait = FRAME_INTERVAL
 	# 规则与实体来自同一物理时刻，主机界面也使用这份快照。
 	var state := _rules.snapshot()
+	state.match_number = _room.match_number
 	var entities := _sync.capture() # 本帧全部可见实体的定长记录。
 	if confirmed:
 		_confirm.rpc_id(_room.guest_id, _frame, state, entities)
@@ -230,7 +236,8 @@ func _update(serial: int, state: Dictionary, entities: PackedInt32Array) -> void
 
 ## 客机按单调序号 [param serial] 应用完整的 [param state] 和 [param entities]，忽略晚到的旧帧。
 func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
-	if _room.is_host or _ended or serial <= _frame or entities.size() % LanFieldSync.Slot.SIZE != 0:
+	if _room.is_host or _ended or _field == null or state.match_number != _room.match_number \
+			or serial <= _frame or entities.size() % LanFieldSync.Slot.SIZE != 0:
 		return
 	_running = true
 	_frame = serial
@@ -246,3 +253,39 @@ func _show(state: Dictionary, entities: PackedInt32Array) -> void:
 		_running = false
 		_field.main_game_progress = MainGameManager.E_MainGameProgress.GAME_OVER
 		_field.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+## 本人确认再战。仅结算界面开放，单方确认不会提前清空对局。
+func _vote_again() -> void:
+	if not _ended:
+		return
+	if _room.is_host:
+		_host_again = true
+		_publish_votes()
+	else:
+		_ask_again.rpc_id(LanRoom.HOST_ID, _room.match_number)
+
+
+## 客机仅能为已经结束的 [param number] 局表达再战意愿，重复请求无效。
+@rpc("any_peer", "call_remote", "reliable")
+func _ask_again(number: int) -> void:
+	if not _room.is_host or not _ended or _guest_again or number != _room.match_number:
+		return
+	if multiplayer.get_remote_sender_id() == _room.guest_id:
+		_guest_again = true
+		_publish_votes()
+
+
+## 主机发布双方意愿。延迟重置房间，避免在按键或 RPC 的回调栈内卸载当前节点。
+func _publish_votes() -> void:
+	_hud.show_votes(_host_again, _guest_again)
+	_votes.rpc_id(_room.guest_id, _host_again, _guest_again)
+	if _host_again and _guest_again:
+		_room.restart_match.call_deferred(_room.match_number)
+
+
+## 客机按自身视角展示房主 [param host] 和客机 [param guest] 的再战确认。
+@rpc("authority", "call_remote", "reliable")
+func _votes(host: bool, guest: bool) -> void:
+	if _ended:
+		_hud.show_votes(guest, host)

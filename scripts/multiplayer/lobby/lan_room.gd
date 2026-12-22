@@ -21,7 +21,7 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 4
+const PROTOCOL_VERSION: int = 5
 ## 建连和入房确认的最长等待秒数，防止无响应的连接一直占用房间。
 const JOIN_TIMEOUT: float = 10.0
 
@@ -50,6 +50,8 @@ var guest_ready: bool = false
 var plant_id: int = 0
 ## 仅房主持有负责选卡和战斗裁决的实例，客机使用同步的阵营结果。
 var active_match: BattleModeBase
+## 当前连接内由主机递增的局号。新一局的控制器据此拒绝上一局的迟到帧。
+var match_number := 0
 ## 返回大厅或对方离开时显示的说明；正常连接时为空。
 var notice: String = ""
 
@@ -210,6 +212,7 @@ func _resolve_ready() -> void:
 			guest_ready = false
 			notice = "创建对局失败，请检查房间配置。"
 		else:
+			match_number += 1
 			plant_id = active_match.get_player_id(BattleModeBase.Faction.Plant)
 			phase = Phase.Assigned
 	_publish()
@@ -217,16 +220,16 @@ func _resolve_ready() -> void:
 
 ## 房主向唯一的客机可靠发送完整状态，本地直接刷新，不重复执行远程调用。
 func _publish() -> void:
-	_receive_room.rpc_id(guest_id, guest_id, host_name, guest_name, host_ready, guest_ready, plant_id)
+	_receive_room.rpc_id(guest_id, guest_id, host_name, guest_name, host_ready, guest_ready, plant_id, match_number)
 	_notify_state()
 
 
 ## 客机只应用房主确认的席位 [param id]、昵称 [param host_label] 和 [param guest_label]、
-## 准备状态 [param host_confirmed] 和 [param guest_confirmed]，以及植物方编号 [param defender]。
+## 准备状态 [param host_confirmed] 和 [param guest_confirmed]、植物方编号 [param defender] 及局号 [param number]。
 ## 编号为 0 表示还在等待准备，分配完成后忽略迟到的房间消息。
 @rpc("authority", "call_remote", "reliable")
 func _receive_room(id: int, host_label: String, guest_label: String, host_confirmed: bool,
-		guest_confirmed: bool, defender: int) -> void:
+		guest_confirmed: bool, defender: int, number: int) -> void:
 	if is_host or phase not in [Phase.Connecting, Phase.Waiting] or id != _api.get_unique_id():
 		return
 	if defender not in [0, HOST_ID, id] or (defender != 0) != (host_confirmed and guest_confirmed):
@@ -238,6 +241,7 @@ func _receive_room(id: int, host_label: String, guest_label: String, host_confir
 	host_ready = host_confirmed
 	guest_ready = guest_confirmed
 	plant_id = defender
+	match_number = number
 	phase = Phase.Waiting if plant_id == 0 else Phase.Assigned
 	_notify_state()
 
@@ -247,6 +251,28 @@ func _notify_state() -> void:
 	room_changed.emit()
 	if phase == Phase.Assigned:
 		factions_assigned.emit(plant_id, guest_id if plant_id == HOST_ID else HOST_ID)
+
+
+## 当前玩法已确认双方同意再来一局。仅房主能结束指定的 [param number]，复用原连接重新抽签。
+func restart_match(number: int) -> void:
+	if not is_host or phase != Phase.Assigned or guest_id == 0 or number != match_number:
+		return
+	_return_to_seats.rpc_id(guest_id, number)
+	_return_to_seats(number)
+	# 两次同意视为双方再次准备，使用当前配置重新创建独立的对局。
+	_resolve_ready()
+
+
+## 收起局号 [param number] 对应的旧场地，保留座位及已确认的准备状态。
+## 同一可靠通道中，下一个房间快照负责装入新场景。
+@rpc("authority", "call_remote", "reliable")
+func _return_to_seats(number: int) -> void:
+	if phase != Phase.Assigned or number != match_number:
+		return
+	active_match = null
+	plant_id = 0
+	phase = Phase.Waiting
+	room_changed.emit()
 
 
 ## 房主回收断开的 [param id] 所占席位，清除旧对局并继续监听原端口。
@@ -293,6 +319,7 @@ func leave_room(message: String = "") -> void:
 
 ## 清除与上一位客机相关的全部状态，保留房主昵称和监听地址。
 func _clear_seats() -> void:
+	match_number = 0
 	_pending_id = 0
 	guest_id = 0
 	guest_name = ""

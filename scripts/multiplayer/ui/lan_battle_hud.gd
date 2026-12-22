@@ -6,6 +6,8 @@ class_name LanBattleHUD
 signal command(action: int, id: int, target: Vector2i, wave: int)
 ## 确认退出，交给房间关闭连接并移除战场。
 signal leave
+## 本机在终局确认再战，仅表达意愿，等待双方都确认。
+signal rematch
 
 ## 战斗操作类型，阵营权限由房主独立校验。
 enum Action { Plant, Deploy, Collect, Shovel }
@@ -29,6 +31,10 @@ const CARDS_X := 111.0
 const EXIT := Rect2(973, 16, 80, 42)
 ## 弹窗内返回大厅的按钮。
 const ACCEPT := Rect2(437, 336, 192, 46)
+## 结算时结束房间的独立按钮。
+const QUIT := Rect2(342, 343, 169, 44)
+## 结算时申请再来一局的按钮。
+const AGAIN := Rect2(532, 343, 191, 44)
 ## 当前阶段的显示名称，顺序与规则枚举一致。
 const PHASE_NAMES := ["布防", "进攻", "清场", "休整", "结束"]
 
@@ -54,6 +60,17 @@ var _confirm_exit := false
 var _notice := ""
 ## 操作反馈消失的本机时间，单位为毫秒。
 var _notice_end := 0
+## 终局再战选择由主机确认，其他阶段保持默认值。
+var _mine_again := false
+## 对手已同意时显示邀请提示。
+var _opponent_again := false
+
+
+## 根据房主确认的本人意愿 [param mine] 以及对手意愿 [param other] 更新结算按钮。
+func show_votes(mine: bool, other: bool) -> void:
+	_mine_again = mine
+	_opponent_again = other
+	queue_redraw()
 
 
 ## 绑定前院 [param field]、规则 [param rules] 和本机阵营 [param plants]，等待第一帧。
@@ -176,10 +193,16 @@ func _gui_input(event: InputEvent) -> void:
 
 ## 按逻辑屏幕坐标 [param point] 查找目标。服务器会再次检查阵营、卡组、坐标和资源。
 func _click(point: Vector2) -> void:
-	if _finished() or _confirm_exit:
+	if _finished():
+		if QUIT.has_point(point) or EXIT.has_point(point):
+			leave.emit()
+		elif AGAIN.has_point(point) and not _mine_again:
+			rematch.emit()
+		return
+	if _confirm_exit:
 		if ACCEPT.has_point(point):
 			leave.emit()
-		elif not _finished():
+		else:
 			_confirm_exit = false
 			queue_redraw()
 		return
@@ -346,5 +369,11 @@ func _draw() -> void:
 			hint = "植物守住了全部进攻" if defended else "僵尸突破防线，进入了房子"
 		_label(Rect2(323, 228, 420, 48), title, 34, GOLD)
 		_label(Rect2(323, 279, 420, 37), hint, 19)
-		draw_rect(ACCEPT, Color("#61832b"))
-		_label(ACCEPT, "离开房间", 20)
+		if _finished():
+			draw_rect(QUIT, Color("#89543d"))
+			_label(QUIT, "离开房间", 19)
+			draw_rect(AGAIN, Color("#65624b") if _mine_again else Color("#61832b"))
+			_label(AGAIN, "等待对方…" if _mine_again else ("接受再战" if _opponent_again else "再来一局"), 19)
+		else:
+			draw_rect(ACCEPT, Color("#61832b"))
+			_label(ACCEPT, "离开房间", 20)
