@@ -141,6 +141,8 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 	_entities = entities
 	if _finished():
 		_confirm_exit = false
+		# 清场可能不到两秒就结束，结算后不再保留上一阶段的操作提示。
+		_notice_end = 0
 	queue_redraw()
 
 
@@ -395,10 +397,11 @@ func _draw() -> void:
 		if _plants:
 			draw_rect(SHOVEL, GOLD if _selected == TOOL else Color("#926e45"))
 			draw_texture_rect(SHOVEL_ICON, SHOVEL.grow(-4), false)
-		# 展示当前波次、阶段和倒计时，清场不显示虚假的秒数。
-		var clock := "  %d秒" % ceili(_state.seconds) if _state.seconds > 0.0 else ""
+		# 中途进屋会保留投放剩余时间，结算时只显示终局阶段。
+		var clock := "  %d秒" % ceili(_state.seconds) if not _finished() and _state.seconds > 0.0 else ""
 		_label(Rect2(722, 5, 242, 32), "第 %d/%d 波   %s%s" % [_state.wave + 1, _rules.config.waves.size(), PHASE_NAMES[_state.phase], clock], 19, GOLD)
-		_label(Rect2(722, 39, 242, 25), "点格种植 · 点击阳光收取" if _plants else "选择卡牌 · 点击整行投放", 15)
+		if not _finished():
+			_label(Rect2(722, 39, 242, 25), "点格种植 · 点击阳光收取" if _plants else "选择卡牌 · 点击整行投放", 15)
 	if _stalled or Time.get_ticks_msec() < _notice_end:
 		draw_rect(Rect2(337, 83, 392, 35), Color("#442515ee"))
 		_label(Rect2(337, 83, 392, 35), "连接不稳定，等待房主同步…" if _stalled else _notice, 18, GOLD)

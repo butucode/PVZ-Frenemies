@@ -12,6 +12,10 @@ const STALL_SECONDS := 2.0
 const FRAME_INTERVAL := 1.0 / 15.0
 ## 等待草坪加载确认的最长秒数，避免对端资源缺失时留在空战场。
 const LOAD_TIMEOUT := 20.0
+## 单个普通帧分片的内容上限，给 ENet、RPC 路径与参数预留空间，避免超过网络包大小。
+const CHUNK_BYTES := 1024
+## 普通帧解压前后的大小限制，防止损坏的分片请求分配过大缓冲区。
+const MAX_FRAME_BYTES := 256 * 1024
 
 ## 已经分配阵营的房间，房主和客机使用相同的相对节点路径。
 @onready var _room: LanRoom = $"../Room"
@@ -41,6 +45,12 @@ var _host_again := false
 var _guest_again := false
 ## 客机距上一份有效战斗快照经过的游戏秒数；开始和恢复连接时归零。
 var _silence := 0.0
+## 客机只缓存最新一个尚未拼齐的普通帧；新帧到达时可以直接舍弃旧帧。
+var _assembling := 0
+## 当前帧各分片按序排列，空字节数组表示尚未收到。
+var _parts: Array[PackedByteArray] = []
+## 当前帧尚缺的分片数，重复包不重复扣减。
+var _missing := 0
 
 
 ## 双方独立选卡，只有本机确认后的编号发给房主，尚未确认的草稿不出本机。
@@ -234,7 +244,18 @@ func _publish(confirmed: bool) -> void:
 	if confirmed:
 		_confirm.rpc_id(_room.guest_id, _frame, state, entities)
 	else:
-		_update.rpc_id(_room.guest_id, _frame, state, entities)
+		# 规则和实体一次编码，压缩后按传输预算切分。通常一片即可容纳整个前院。
+		var raw := var_to_bytes([state, entities])
+		var packed := raw.compress(FileAccess.COMPRESSION_FASTLZ) # 同一普通帧的完整压缩内容。
+		if packed.is_empty() or maxi(raw.size(), packed.size()) > MAX_FRAME_BYTES:
+			# 极端自定义配置交给可靠通道处理分片，不向客机发送超出拼接上限的内容。
+			_confirm.rpc_id(_room.guest_id, _frame, state, entities)
+		else:
+			# 末片可能较短，接收方必须收齐后才能应用。
+			var count := ceili(float(packed.size()) / CHUNK_BYTES)
+			for index: int in range(count): # 从零开始的分片下标。
+				_update.rpc_id(_room.guest_id, _room.match_number, _frame, index, count, raw.size(),
+						packed.slice(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES))
 	_show(state, entities)
 
 
@@ -244,10 +265,38 @@ func _confirm(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 	_receive(serial, state, entities)
 
 
-## 接收可丢弃的普通帧 [param serial] 及其 [param state]、[param entities]，无需等待补包。
+## 接收第 [param number] 局普通帧 [param serial] 的第 [param index] 片 [param chunk]。
+## [param count] 为总片数，[param size_bytes] 为解压后字节数。丢片等待下一帧，不部分更新场地。
 @rpc("authority", "call_remote", "unreliable", 1)
-func _update(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
-	_receive(serial, state, entities)
+func _update(number: int, serial: int, index: int, count: int, size_bytes: int, chunk: PackedByteArray) -> void:
+	if _room.is_host or _ended or _field == null or number != _room.match_number or serial <= _frame or serial < _assembling:
+		return
+	if count <= 0 or count > MAX_FRAME_BYTES / CHUNK_BYTES or index < 0 or index >= count \
+			or size_bytes <= 0 or size_bytes > MAX_FRAME_BYTES or chunk.is_empty() or chunk.size() > CHUNK_BYTES:
+		return
+	if serial > _assembling:
+		_assembling = serial
+		_parts.clear()
+		_parts.resize(count)
+		_missing = count
+	if count != _parts.size() or not _parts[index].is_empty():
+		return
+	_parts[index] = chunk
+	_missing -= 1
+	if _missing != 0:
+		return
+	# 同一局号、帧号中的分片可以乱序到达，按发送顺序还原。
+	var packed := PackedByteArray()
+	for part: PackedByteArray in _parts: # 只使用完整的当前帧。
+		packed.append_array(part)
+	_parts.clear()
+	# 仅解码不含对象的基础数据，与可靠帧共用顺序检查和渲染入口。
+	var raw := packed.decompress(size_bytes, FileAccess.COMPRESSION_FASTLZ)
+	if raw.size() != size_bytes:
+		return
+	var decoded: Variant = bytes_to_var(raw) # 依次为规则字典和实体整数数组。
+	if decoded is Array and decoded.size() == 2 and decoded[0] is Dictionary and decoded[1] is PackedInt32Array:
+		_receive(serial, decoded[0], decoded[1])
 
 
 ## 客机按单调序号 [param serial] 应用完整的 [param state] 和 [param entities]，忽略晚到的旧帧。
