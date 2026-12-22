@@ -47,7 +47,8 @@ func _ready() -> void:
 	create_interval = randf_range(create_time_range_first.x, create_time_range_first.y)
 	create_sun_timer.base_wait_time = create_interval
 	owner_update_speed(GlobalUtils.get_dic_product(owner.influence_speed_factors))
-	if not get_tree().current_scene is MainGameManager:
+	# 联机前院挂在大厅下，生产组件须属于真实战场，图鉴等展示场景仍不启动计时。
+	if not get_tree().current_scene is MainGameManager and not (is_instance_valid(Global.main_game) and Global.main_game.is_ancestor_of(self)):
 		return
 	create_sun_timer.start_scaled()
 

@@ -1,6 +1,9 @@
 extends Node2D
 class_name Sun
 
+## 单机沿用玩家偏好，联机战场可在入树时关闭自动收集，改由房主统一处理拾取请求。
+var allow_auto_collect: bool = true
+
 @export var sun_value := 25
 
 ## 阳光存在时间
@@ -68,6 +71,7 @@ func _start_fade_out() -> void:
 			self.queue_free()
 	)
 
+## 下落结束时，只有允许自动拾取的阳光才读取单机偏好。
 func on_sun_tween_finished():
-	if Global.config_service.auto_collect_sun:
+	if allow_auto_collect and Global.config_service.auto_collect_sun:
 		_on_button_pressed()

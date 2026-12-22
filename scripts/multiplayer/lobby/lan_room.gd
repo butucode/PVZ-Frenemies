@@ -13,7 +13,7 @@ enum Phase {
 	Offline, ## 未连接，可创建或加入房间。
 	Connecting, ## 等待连接建立和房主确认规则。
 	Waiting, ## 房间已建立，等待另一名玩家或双方准备。
-	Assigned, ## 已锁定阵营，等待后续选卡流程。
+	Assigned, ## 已锁定阵营，房间保持连接并由当前玩法接管战场。
 }
 
 ## ENet 服务器固定使用的玩家编号。
@@ -21,7 +21,7 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 1
+const PROTOCOL_VERSION: int = 2
 ## 建连和入房确认的最长等待秒数，防止无响应的连接一直占用房间。
 const JOIN_TIMEOUT: float = 10.0
 
@@ -48,7 +48,7 @@ var host_ready: bool = false
 var guest_ready: bool = false
 ## 植物方玩家编号，0 表示尚未抽签。
 var plant_id: int = 0
-## 仅房主持有负责后续选卡和战斗裁决的实例，客机使用同步的阵营结果。
+## 仅房主持有负责选卡和战斗裁决的实例，客机使用同步的阵营结果。
 var active_match: BattleModeBase
 ## 返回大厅或对方离开时显示的说明；正常连接时为空。
 var notice: String = ""

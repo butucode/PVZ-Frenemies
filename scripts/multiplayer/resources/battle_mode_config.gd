@@ -11,6 +11,10 @@ class_name BattleModeConfig
 @abstract func get_mode_id() -> StringName
 
 
+## 返回本地战场场景路径。大厅保留连接并挂载该场景，路径不从网络读取。
+@abstract func get_battle_scene_path() -> String
+
+
 ## 返回已通过 [method validate] 的玩法参数，用于入房时逐字节比较两端规则。
 ## 只包含决定对战行为的有序数据，不包含本地路径、资源实例或界面文案。
 @abstract func get_room_rules() -> PackedByteArray

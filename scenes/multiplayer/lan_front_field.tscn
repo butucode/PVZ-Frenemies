@@ -1,0 +1,7 @@
+[gd_scene format=3 uid="uid://bw8ljvca2h3sj"]
+
+[ext_resource type="PackedScene" uid="uid://c1w2cmehilec8" path="res://scenes/main/MainGame01Front.tscn" id="1_front"]
+[ext_resource type="Script" uid="uid://bblxo0raxmk8r" path="res://scripts/multiplayer/battle/lan_front_field.gd" id="2_field"]
+
+[node name="Field" instance=ExtResource("1_front")]
+script = ExtResource("2_field")

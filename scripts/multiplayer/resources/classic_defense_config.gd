@@ -31,6 +31,11 @@ func get_mode_id() -> StringName:
 	return &"classic_defense"
 
 
+## 使用前院攻防战控制器，其他玩法可挂载自己的战场和同步逻辑。
+func get_battle_scene_path() -> String:
+	return "res://scenes/multiplayer/lan_battle.tscn"
+
+
 ## 按候选卡和波次顺序编码本局规则。仅在配置校验通过后调用，不解码远端资源。
 func get_room_rules() -> PackedByteArray:
 	# 双方共同使用的防守设置与进攻节奏。

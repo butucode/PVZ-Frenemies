@@ -1,0 +1,188 @@
+## 经典攻防战的联机入口。房主执行全部战斗逻辑，双方均从同一份已确认的状态刷新界面。
+extends Node
+class_name LanBattle
+
+## 继承单机前院布局的专用场景，切换时保留大厅子树和网络接口。
+const FIELD_SCENE := preload("res://scenes/multiplayer/lan_front_field.tscn")
+## 两次完整状态同步的目标间隔，单位为游戏秒。
+const FRAME_INTERVAL := 1.0 / 15.0
+## 等待草坪加载确认的最长秒数，避免对端资源缺失时留在空战场。
+const LOAD_TIMEOUT := 20.0
+
+## 已经分配阵营的房间，房主和客机使用相同的相对节点路径。
+@onready var _room: LanRoom = $"../Room"
+## 操作与显示界面，不参与伤害和胜负计算。
+@onready var _hud: LanBattleHUD = $HUD/BattleHUD
+## 此局的前院实例，客机只有地形和展示角色。
+var _field: LanFrontField
+## 主机使用的战斗规则，客机只读取卡组参数。
+var _rules: LanDefenseRules
+## 实体编号、捕获和客机插值均限定在当局。
+var _sync: LanFieldSync
+## 收到加载确认或首帧后开始处理操作。
+var _running := false
+## 终局可靠帧一经接受即停止推进和接收操作。
+var _ended := false
+## 下一帧广播或等待加载的剩余游戏秒数。
+var _wait := LOAD_TIMEOUT
+## 主机已发出或客机已应用的最新完整帧序号。
+var _frame := 0
+## 客机最新发出或主机最新处理的请求序号，重复请求不执行。
+var _request_number := 0
+
+
+## 先装载草坪和操作层。房主等待客机确认，避免玩家还未入场就开始计时。
+func _ready() -> void:
+	# 房主从本局不可变参数副本取值，客机使用握手通过的本地参数。
+	var config := _room.mode_config as ClassicDefenseConfig
+	if _room.is_host:
+		config = (_room.active_match as ClassicDefenseMode).get_config()
+	_rules = LanDefenseRules.new(config)
+	if _room.is_host:
+		# 锁定阵容失败时不生成不完整的战场。
+		var error := _rules.lock_decks(_room.active_match)
+		if not error.is_empty():
+			_room.leave_room.call_deferred(error)
+			return
+	_field = FIELD_SCENE.instantiate()
+	_field.authoritative = _room.is_host
+	if _room.is_host:
+		_field.game_para = _room.active_match.create_level_data()
+	else:
+		_field.game_para = ResourceLevelData.new()
+		_field.game_para.game_BG = ConstLevelData.GameBg.FrontDay
+		_field.game_para.monster_mode = ConstLevelData.E_MonsterMode.Null
+		_field.game_para.is_zombie_can_home = false
+	add_child(_field)
+	_sync = LanFieldSync.new(_field)
+	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
+	_hud.command.connect(_send_command)
+	_hud.leave.connect(_room.leave_room, CONNECT_DEFERRED)
+	if not _room.is_host:
+		_loaded.rpc_id(LanRoom.HOST_ID)
+
+
+## 只接受已入房客机的一次加载确认，重复消息不会重启计时。
+@rpc("any_peer", "call_remote", "reliable")
+func _loaded() -> void:
+	if not _room.is_host or _running or _ended or multiplayer.get_remote_sender_id() != _room.guest_id:
+		return
+	_running = true
+	_rules.start(_field)
+	_publish(true)
+
+
+## 主机按物理帧推进 [param delta] 秒，客机仅平滑位置。终局及阶段变化立即可靠发布。
+func _physics_process(delta: float) -> void:
+	if _ended:
+		return
+	if not _running:
+		_wait -= delta
+		if _wait <= 0.0:
+			_room.leave_room.call_deferred("战场加载超时，已返回大厅。")
+		return
+	if not _room.is_host:
+		_sync.interpolate(delta)
+		return
+	# 即使在物理帧之间收到进屋事件，也要确保发出可靠终局帧。
+	var previous := _rules.phase
+	_rules.advance(delta)
+	_wait -= delta
+	if previous != _rules.phase or _rules.phase == LanDefenseRules.Phase.Finished:
+		_publish(true)
+	elif _wait <= 0.0:
+		_publish(false)
+
+
+## 从本地操作层接收 [param action]、角色或阳光编号 [param id]、行列 [param target] 和波次 [param wave]。
+## 主机也走同一校验路径，客机不在本地扣费或生成角色。
+func _send_command(action: int, id: int, target: Vector2i, wave: int) -> void:
+	if not _running or _ended:
+		return
+	if _room.is_host:
+		_execute(LanRoom.HOST_ID, action, id, target, wave)
+	else:
+		_request_number += 1
+		_request.rpc_id(LanRoom.HOST_ID, _request_number, action, id, target, wave)
+
+
+## 只处理客机递增的 [param number]。身份取自连接，校验 [param action]、[param id]、[param target] 与 [param wave]。
+@rpc("any_peer", "call_remote", "reliable")
+func _request(number: int, action: int, id: int, target: Vector2i, wave: int) -> void:
+	if not _room.is_host or not _running or _ended or multiplayer.get_remote_sender_id() != _room.guest_id:
+		return
+	if number != _request_number + 1:
+		return
+	_request_number = number
+	_execute(_room.guest_id, action, id, target, wave)
+
+
+## 房主根据 [param sender] 处理 [param action]。使用 [param id]、[param target] 和 [param wave] 重新校验，
+## 成功则双方收取相同的新帧，错误只反馈给操作方。
+func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) -> void:
+	# 未知操作没有副作用。
+	var reason := "未知的战斗操作"
+	match action:
+		LanBattleHUD.Action.Collect:
+			reason = _rules.collect(sender, _sync.find_sun(id))
+		LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy:
+			reason = _rules.play_card(sender, action == LanBattleHUD.Action.Plant, id, target, wave)
+	if reason.is_empty():
+		_publish(true)
+	elif sender == LanRoom.HOST_ID:
+		_hud.tell(reason)
+	else:
+		_rejected.rpc_id(sender, reason)
+
+
+## 将房主拒绝本次操作的 [param reason] 显示给客机。
+@rpc("authority", "call_remote", "reliable")
+func _rejected(reason: String) -> void:
+	if not _ended:
+		_hud.tell(reason)
+
+
+## 主机采集一帧。重要操作 [param confirmed] 使用可靠通道，普通帧独立传输，避免丢包阻塞后续位置。
+func _publish(confirmed: bool) -> void:
+	_frame += 1
+	_wait = FRAME_INTERVAL
+	# 规则与实体来自同一物理时刻，主机界面也使用这份快照。
+	var state := _rules.snapshot()
+	var entities := _sync.capture() # 本帧全部可见实体的定长记录。
+	if confirmed:
+		_confirm.rpc_id(_room.guest_id, _frame, state, entities)
+	else:
+		_update.rpc_id(_room.guest_id, _frame, state, entities)
+	_show(state, entities)
+
+
+## 接收可靠帧 [param serial]，其中 [param state] 包含阶段与胜负，[param entities] 为对应实体。
+@rpc("authority", "call_remote", "reliable")
+func _confirm(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
+	_receive(serial, state, entities)
+
+
+## 接收可丢弃的普通帧 [param serial] 及其 [param state]、[param entities]，无需等待补包。
+@rpc("authority", "call_remote", "unreliable", 1)
+func _update(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
+	_receive(serial, state, entities)
+
+
+## 客机按单调序号 [param serial] 应用完整的 [param state] 和 [param entities]，忽略晚到的旧帧。
+func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
+	if _room.is_host or _ended or serial <= _frame or entities.size() % LanFieldSync.Slot.SIZE != 0:
+		return
+	_running = true
+	_frame = serial
+	_sync.display(entities, state.phase == LanDefenseRules.Phase.Finished)
+	_show(state, entities)
+
+
+## 刷新 [param state] 与 [param entities]。终局只冻结本场草坪，房间网络和退出操作继续可用。
+func _show(state: Dictionary, entities: PackedInt32Array) -> void:
+	_hud.refresh(state, entities)
+	if state.phase == LanDefenseRules.Phase.Finished:
+		_ended = true
+		_running = false
+		_field.main_game_progress = MainGameManager.E_MainGameProgress.GAME_OVER
+		_field.process_mode = Node.PROCESS_MODE_DISABLED

@@ -10,6 +10,8 @@ const ZOMBIE_COLOR := Color("#cec0ff")
 
 ## 负责联机、准备状态和开局抽签的房间。
 @onready var _room: LanRoom = $Room
+## 当前玩法挂载的战场，保持大厅网络根和房间节点在树中。
+var _battle: Node
 ## 连接前显示的地址及端口输入区。
 @onready var _setup: Control = $Board/Setup
 ## 房主可选择的本机 IPv4 地址。
@@ -54,8 +56,36 @@ func _ready() -> void:
 	_back.pressed.connect(_go_back)
 	%CopyAddress.pressed.connect(_copy_address)
 	_room.room_changed.connect(_refresh)
+	_room.factions_assigned.connect(_enter_battle)
 	SoundManager.setup_ui_start_menu_sound(self)
 	_refresh()
+
+
+## 收到房主确认的 [param _plant_player_id] 和 [param _zombie_player_id] 后切换到玩法场景。
+## 战场从同一房间读取阵营，失败时释放连接并返回大厅。
+func _enter_battle(_plant_player_id: int, _zombie_player_id: int) -> void:
+	if is_instance_valid(_battle):
+		return
+	# 只装载本机已配置的场景，固定节点名使双方 RPC 相对路径一致。
+	var scene := load(_room.mode_config.get_battle_scene_path()) as PackedScene
+	if scene == null or not scene.can_instantiate():
+		_room.leave_room("无法加载战场，请检查游戏资源。")
+		return
+	_battle = scene.instantiate()
+	_battle.name = "Battle"
+	$Board.hide()
+	$Lawn.hide()
+	add_child(_battle)
+
+
+## 对方断开或主动退出时立即撤下战场，避免旧节点继续收发消息或占用全局战场引用。
+func _exit_battle() -> void:
+	_battle.queue_free()
+	remove_child(_battle)
+	get_viewport().canvas_transform = Transform2D.IDENTITY
+	_battle = null
+	$Board.show()
+	$Lawn.show()
 
 
 ## 多网卡机器可手动选择监听地址，优先展示常见家庭网络，末尾保留同机双开选项。
@@ -122,6 +152,8 @@ func _go_back() -> void:
 
 ## 键盘返回与界面按钮使用同一清理流程，仅处理尚未被输入框消耗的 [param event]。
 func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(_battle):
+		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_go_back()
@@ -129,6 +161,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## 根据房间完整状态刷新入口、席位与提示，重连时不沿用上一局的准备或阵营显示。
 func _refresh() -> void:
+	if is_instance_valid(_battle) and _room.phase != LanRoom.Phase.Assigned:
+		_exit_battle()
 	# 建连期间保留地址供核对，锁定重复提交，只允许取消。
 	var connecting := _room.phase == LanRoom.Phase.Connecting
 	_setup.visible = _room.phase == LanRoom.Phase.Offline or connecting
