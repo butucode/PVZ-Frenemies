@@ -29,6 +29,10 @@ const INK := Color("#402b1e")
 const GOLD := Color("#ffdf75")
 ## 与选卡界面共用同一条种子栏。
 const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
+## 原版战斗卡槽的木框贴图，布防倒计时复用边框而非绘制新风格矩形。
+const COUNTDOWN_WOOD := preload("res://assets/image/ui/ui_card/SeedBank.png")
+## 去掉阳光标牌后的九宫格木框，创建一次并随战斗界面释放。
+var _countdown_wood: StyleBoxTexture
 ## 只修改本局菜单节点的联机适配器。
 const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
 ## 一整局保持固定顺序的卡槽；草坪加载前保持空引用，避免退出选卡时遗留游离节点。
@@ -110,6 +114,13 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	bank = BANK.new()
 	add_child(bank)
 	bank.setup(rules, plants, false)
+	_countdown_wood = StyleBoxTexture.new()
+	_countdown_wood.texture = COUNTDOWN_WOOD
+	_countdown_wood.region_rect = Rect2(70, 0, COUNTDOWN_WOOD.get_width() - 70, COUNTDOWN_WOOD.get_height()) # 只使用卡片区域，避免重复阳光标牌。
+	_countdown_wood.texture_margin_left = 14.0
+	_countdown_wood.texture_margin_right = 12.0
+	_countdown_wood.texture_margin_top = 10.0
+	_countdown_wood.texture_margin_bottom = 10.0
 	for index: int in range(_cards.size()): # 原位保留未解锁和未选择的格子。
 		if _cards[index] != null:
 			bank.place(index, _cards[index])
@@ -545,8 +556,7 @@ func _draw() -> void:
 		var countdown := Rect2(809, 6, 146, 65) # 原有顶部提示区域，扩大读数高度。
 		var seconds := maxi(0, ceili(_state.seconds)) # 主机权威剩余游戏秒，倍速与暂停沿用现有规则。
 		var accent := Color("#ff7770") if seconds <= 5 else GOLD # 最后五秒使用红色提醒。
-		draw_rect(countdown, Color("#442515ee"))
-		draw_rect(countdown, Color("#d4ad70"), false, 2.0)
+		draw_style_box(_countdown_wood, countdown)
 		_label(Rect2(countdown.position + Vector2(0, 2), Vector2(countdown.size.x, 21)), "布防倒计时" if _plants else "进攻倒计时", 16, GOLD)
 		_label(Rect2(countdown.position + Vector2(0, 24), Vector2(countdown.size.x, 39)), "%d 秒" % seconds, 32, accent)
 	elif _state.phase == LanDefenseRules.Phase.Resting:

@@ -53,8 +53,45 @@ var _imitater_entry: CardImitater
 var _imitater_modal: Control
 ## 原版模仿目标卡，键为规则编码的模仿身份，普通植物和其模仿卡不会相互覆盖。
 var _imitater_cards: Dictionary[int, Card] = {}
-## 原版式淡黄色浮层宽度，单位为逻辑像素；每张卡仅复用一个浮层。
-const HINT_WIDTH := 282.0
+## 原版风格的紧凑中文提示字体，复用项目已有的宋体而非选卡标题的大字。
+const HINT_FONT := preload("res://assets/fonts/SIMSUN.TTC")
+## 提示框自适应的最小逻辑像素宽度，短说明也保留可读边距。
+const HINT_MIN_WIDTH := 100.0
+## 提示框自适应的最大逻辑像素宽度，限制长标题或警告遮挡的范围。
+const HINT_MAX_WIDTH := 184.0
+## 普通说明的目标宽度，长描述在原版大小的纸框内换行。
+const HINT_BODY_WIDTH := 138.0
+## 各普通植物在选卡时展示的精简功能；区别于图鉴长文，不包含单机费用或失效数值。
+const PLANT_HINTS := {
+	1: "发射豌豆攻击前方僵尸", 2: "持续生产阳光", 3: "炸毁周围的僵尸",
+	4: "坚硬的外壳阻挡僵尸", 5: "埋伏一段时间后爆炸", 6: "发射减速豌豆",
+	7: "吞食僵尸，咀嚼时较脆弱", 8: "每次发射两颗豌豆", 9: "发射短程孢子",
+	10: "先产生小阳光，长大后产量增加", 11: "喷射可穿透铁栅门的烟雾", 12: "吞掉墓碑",
+	13: "让吃下它的僵尸为你战斗", 14: "远程喷射孢子，敌人靠近时躲藏", 15: "冻结全场僵尸",
+	16: "大范围爆炸并留下弹坑", 17: "让普通植物能种在水面上", 18: "压扁靠近的僵尸",
+	19: "向三条路线发射豌豆", 20: "将水中的僵尸拖入水底", 21: "烧毁一整行僵尸",
+	22: "刺伤经过的僵尸，扎破轮胎", 23: "把经过的豌豆变成火球", 24: "高大的障碍物，阻挡跳跃",
+	25: "在水中发射短程孢子", 26: "照亮附近并驱散迷雾", 27: "发射尖刺，可攻击气球僵尸",
+	28: "吹走迷雾与气球僵尸", 29: "向前后两个方向发射豌豆", 30: "向五个方向发射星星",
+	31: "为格内其他植物提供外壳保护", 32: "吸走僵尸的金属物品", 33: "投掷卷心菜越过障碍",
+	34: "允许植物种植在屋顶上", 35: "投掷玉米粒和能定住僵尸的黄油", 36: "唤醒睡眠中的蘑菇",
+	37: "让咬它的僵尸转入其他行", 38: "保护周围植物免受蹦极与投石攻击", 39: "产生金币",
+	40: "投掷造成范围伤害的西瓜", 41: "每次发射四颗豌豆", 42: "生产双倍阳光",
+	43: "向周围喷射多股烟雾", 44: "攻击各行僵尸，包括气球僵尸", 45: "范围伤害并减速僵尸",
+	46: "自动收集附近金币", 47: "持续刺伤僵尸，可扎破多次轮胎", 48: "装填后点击发射玉米炮弹",
+	49: "向后发射两颗豌豆", 1001: "滚动撞击僵尸并反弹", 1002: "滚动碰撞后爆炸", 1003: "滚过整行，碾压僵尸"
+}
+## 各普通僵尸的简短功能说明，采用实际玩法用语而非图鉴角色故事。
+const ZOMBIE_HINTS := {
+	1: "向前行走并啃食植物", 2: "举旗带领僵尸进攻", 3: "路障提供额外保护",
+	4: "利用撑杆跃过首个障碍", 5: "铁桶能抵挡大量伤害", 6: "报纸被打碎后加速",
+	7: "铁栅门可抵挡正面攻击", 8: "速度快且防御力高", 9: "召唤伴舞僵尸协同进攻",
+	10: "跟随舞王的伴舞僵尸", 11: "可在陆地和水中移动", 12: "在水下躲避普通攻击",
+	13: "碾压植物并制造冰道", 14: "乘雪橇沿冰道滑行", 15: "骑海豚跃过水中障碍",
+	16: "玩偶匣会突然爆炸", 17: "从空中飞过大多数防御", 18: "挖掘地道绕到植物后方",
+	19: "不断跳过普通植物", 20: "罕见的雪人僵尸", 21: "从空中夺走指定植物",
+	22: "架梯越过高大的障碍", 23: "投掷篮球并碾压植物", 24: "挥击植物并投掷小鬼", 25: "体型小，快速接近防线"
+}
 ## 悬停时覆盖在卡片下方且不接管鼠标的说明面板。
 var _hint_panel: Panel
 ## 图鉴角色名称。
@@ -280,21 +317,27 @@ func _setup_hint() -> void:
 	style.set_border_width_all(1)
 	_hint_panel.add_theme_stylebox_override("panel", style)
 	add_child(_hint_panel)
-	_hint_title = _make_hint_label(20, Color.BLACK)
-	_hint_label = _make_hint_label(17, Color("#cf1010"))
-	_hint_description = _make_hint_label(16, Color.BLACK)
+	_hint_title = _make_hint_label(14, Color.BLACK, true)
+	_hint_label = _make_hint_label(12, Color.RED)
+	_hint_description = _make_hint_label(12, Color.BLACK)
 	_hint_panel.hide()
 	if is_instance_valid(_scroll):
 		_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float) -> void: _update_hint.call_deferred())
 	get_viewport().mouse_exited.connect(_clear_hint)
 
 
-## 创建以 [param pixels] 字号、[param color] 显示的居中文字行，不继承大厅的描边或阴影。
-func _make_hint_label(pixels: int, color: Color) -> Label:
+## 创建以 [param pixels] 字号、[param color] 显示的居中文字行；[param bold] 为原版式粗标题。
+func _make_hint_label(pixels: int, color: Color, bold := false) -> Label:
 	var label := Label.new() # 标题、限制和描述使用相同的布局规则。
 	label.mouse_filter = MOUSE_FILTER_IGNORE
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_font_override("font", FONT)
+	var font: Font = HINT_FONT # 正文与红字沿用同一款常规细字。
+	if bold:
+		var title_font := FontVariation.new() # 标题独立加粗，不影响正文或项目主题。
+		title_font.base_font = HINT_FONT
+		title_font.variation_embolden = 0.45
+		font = title_font
+	label.add_theme_font_override("font", font)
 	label.add_theme_font_size_override("font_size", pixels)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_constant_override("outline_size", 0)
@@ -303,15 +346,15 @@ func _make_hint_label(pixels: int, color: Color) -> Label:
 	return label
 
 
-## 将 [param value] 按指定 [param pixels] 字号和 [param width] 排版成可读的短行，适用于中英文。
-func _wrap_hint(value: String, pixels: int, width: float) -> String:
+## 将 [param value] 按 [param font]、[param pixels] 字号和 [param width] 排版成短行，适用于中英文。
+func _wrap_hint(value: String, font: Font, pixels: int, width: float) -> String:
 	var lines := PackedStringArray() # 保留原有换行，按实际字宽分行。
 	var line := "" # 正在构建的当前行。
 	for character: String in value: # 中文无空格，按字符测量避免横向溢出。
 		if character == "\n":
 			lines.append(line)
 			line = ""
-		elif not line.is_empty() and FONT.get_string_size(line + character, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
+		elif not line.is_empty() and font.get_string_size(line + character, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
 			# 行首禁则：标点随上一个字符换行，避免句号等独占一行。
 			if "，。！？；：、）》】…".contains(character) and line.length() > 1:
 				lines.append(line.left(line.length() - 1))
@@ -333,51 +376,51 @@ func _hint_content(key: int) -> Dictionary:
 	var registry_key: String = Global.character_registry.get_plant_info(id, CharacterRegistry.PlantInfoAttribute.PlantName) if plants else Global.character_registry.get_zombie_info(id, CharacterRegistry.ZombieInfoAttribute.ZombieName)
 	var entry: Dictionary = Global.global_read_data.data_almanac.get(section, {}).get(registry_key, {}) # 未编写的额外角色使用下面的补充资料。
 	var title: String = entry.get("名字", registry_key)
-	var description: String = entry.get("描述", "")
+	var description: String = (PLANT_HINTS if plants else ZOMBIE_HINTS).get(id, entry.get("描述", "")) # 使用简短中文能力说明。
 	if plants:
 		match id:
 			49:
 				title = "反向双发射手"
-				description = "向后方连续发射两颗豌豆，攻击身后的僵尸。"
 			1001:
 				title = "保龄球坚果"
-				description = "向右滚动并碰撞僵尸，命中后可向相邻行反弹。"
 			1002:
 				title = "爆炸保龄球坚果"
-				description = "滚动命中僵尸后爆炸，伤害附近的敌人。"
 			1003:
 				title = "巨型保龄球坚果"
-				description = "沿一行滚动，碾过路径上的僵尸。"
 		if LanDefenseRules.is_imitater_key(key):
 			title = "模仿者 · " + title
 	elif id == 13:
 		title = "冰车僵尸（雪橇车僵尸）"
-		description = "碾压植物，并在草坪上制造冰道。"
 	return {"title": title, "description": description}
 
 
-## 把 [param label] 的 [param value] 放在面板距顶端 [param top] 像素处，返回下一行起点。
-func _layout_hint_line(label: Label, value: String, top: float) -> float:
+## 把 [param label] 的 [param value] 放在面板距顶端 [param top] 像素处，[param width] 为纸框宽度；返回下一行起点。
+func _layout_hint_line(label: Label, value: String, top: float, width: float) -> float:
 	var pixels := label.get_theme_font_size("font_size") # 使用真实标签度量决定换行与行高。
-	label.text = _wrap_hint(value, pixels, HINT_WIDTH - 16.0)
+	label.text = _wrap_hint(value, label.get_theme_font("font"), pixels, width - 12.0)
 	label.visible = not value.is_empty()
 	if not label.visible:
 		return top
 	var height := label.get_minimum_size().y # 已显式换行，最小高度包含所有文本行。
-	label.position = Vector2(8, top)
-	label.size = Vector2(HINT_WIDTH - 16.0, height)
-	return top + height + 3.0
+	label.position = Vector2(6, top)
+	label.size = Vector2(width - 12.0, height)
+	return top + height + 1.0
 
 
 ## 在 [param area] 下方显示角色 [param key] 的信息；接近下缘时翻到上方，始终保持在视口内。
 func _show_card_hint(key: int, area: Rect2) -> void:
 	var content := _hint_content(key) # 只展示简短资料，避免图鉴大段数值干扰选卡。
-	var top := _layout_hint_line(_hint_title, content.title, 5.0) # 先显示名称。
-	top = _layout_hint_line(_hint_label, _warning(key), top)
-	top = _layout_hint_line(_hint_description, content.description, top)
-	_hint_panel.size = Vector2(HINT_WIDTH, top + 3.0)
+	var warning := _warning(key) # 非推荐或地形限制以红字独立呈现。
+	var title_width := _hint_title.get_theme_font("font").get_string_size(content.title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x # 粗标题测量宽度。
+	var warning_width := HINT_FONT.get_string_size(warning, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x # 红字长度。
+	var description_width := HINT_FONT.get_string_size(content.description, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x # 正文一行所需宽度。
+	var width := clampf(maxf(maxf(title_width, warning_width), minf(description_width, HINT_BODY_WIDTH)) + 12.0, HINT_MIN_WIDTH, HINT_MAX_WIDTH) # 短提示自然变窄，长提示自动换行。
+	var top := _layout_hint_line(_hint_title, content.title, 3.0, width) # 标题在第一行。
+	top = _layout_hint_line(_hint_label, warning, top, width)
+	top = _layout_hint_line(_hint_description, content.description, top, width)
+	_hint_panel.size = Vector2(width, top + 2.0)
 	var bounds := Rect2(Vector2.ZERO, size) # 逻辑选卡画布，与鼠标命中坐标一致。
-	var x := clampf(area.get_center().x - HINT_WIDTH * 0.5, bounds.position.x + 2.0, bounds.end.x - HINT_WIDTH - 2.0) # 靠边时限制横坐标。
+	var x := clampf(area.get_center().x - width * 0.5, bounds.position.x + 2.0, bounds.end.x - width - 2.0) # 靠边时限制横坐标。
 	var y := area.end.y + 2.0 # 原版提示紧贴卡片下方。
 	if y + _hint_panel.size.y > bounds.end.y - 2.0:
 		y = maxf(bounds.position.y + 2.0, area.position.y - _hint_panel.size.y - 2.0)
@@ -398,8 +441,16 @@ func _clear_hint() -> void:
 func _warning(key: int) -> String:
 	if plants:
 		var reason := _effective_plant_warning(LanDefenseRules.plant_id(key)) # 模仿卡和目标普通卡共享实际种植条件。
-		return reason if reason.is_empty() or reason.begins_with("不推荐") else "不推荐：" + reason
+		if reason.is_empty():
+			return ""
+		if reason.contains("咖啡豆"):
+			return "夜间植物，白天睡觉"
+		return "不推荐用于本关"
 	var reason := _rules.config.zombie_warning(key) # 地图限制或有条件的僵尸玩法说明。
+	if key == 14:
+		return "需携带冰车并沿冰道部署"
+	if key == 21:
+		return "需选择植物所在格"
 	return reason
 
 

@@ -1,11 +1,13 @@
-## 经典攻防双方共享的五秒阵容展示，随后复用单机镜头与开场提示，本层不接受战斗操作。
+## 经典攻防双方共享的阵容展示；草坪铺满并短暂停留后复用单机镜头与开场提示，本层不接受战斗操作。
 extends Control
 
-## 草坪进度走满时唤醒本机的镜头移动。
+## 草坪铺满、停留并渐隐后唤醒本机的镜头移动。
 signal countdown_finished
 
 ## 开场固定使用真实毫秒，不受战斗倍速影响。
 const DURATION_MS := 5000
+## 草坪铺满后的完整停留时长，单位为真实毫秒。
+const HOLD_MS := 1000.0
 ## 单机标题界面的泥土底板。
 const DIRT := preload("res://assets/image/main_game_item/LoadBar_dirt.png")
 ## 草皮只裁切已经走过的区间，避免整幅图随进度压扁。
@@ -18,8 +20,10 @@ const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 var _start := 0
 ## 当前已展示比例，范围为 0 至 1。
 var _progress := 0.0
-## 首尾淡入、淡出均包含在五秒读条内，不额外占用等待时间。
+## 淡入发生在读条开始，淡出发生在满格停留之后。
 const FADE_MS := 260.0
+## 从阵容显示到淡出结束的完整真实时长。
+const TOTAL_MS := DURATION_MS + HOLD_MS + FADE_MS
 ## 两行阵容轻微错开出现，各自保留完整的阅读时间。
 const ROW_MS := 280.0
 ## 单张卡片淡入滑动的时长，单位为毫秒。
@@ -89,11 +93,11 @@ func play(field: LanFrontField, plants: bool) -> void:
 
 ## [param _delta] 是渲染帧间隔，实际进度由单调时钟计算，掉帧时不会延长倒计时。
 func _process(_delta: float) -> void:
-	var elapsed := clampf(float(Time.get_ticks_msec() - _start), 0.0, DURATION_MS) # 已展示的真实毫秒。
-	_progress = elapsed / DURATION_MS
+	var elapsed := clampf(float(Time.get_ticks_msec() - _start), 0.0, TOTAL_MS) # 已展示的真实毫秒。
+	_progress = minf(elapsed / DURATION_MS, 1.0)
 	_animate(elapsed)
 	queue_redraw()
-	if _progress >= 1.0:
+	if elapsed >= TOTAL_MS:
 		set_process(false)
 		countdown_finished.emit()
 
@@ -108,7 +112,7 @@ func _row_reveal(elapsed: float, plants: bool) -> float:
 ## [param elapsed] 为真实毫秒。所有淡化与位移直接从同一单调时钟计算，不创建动画计时器或断线后的回调。
 func _animate(elapsed: float) -> void:
 	# 首尾共用整体透明度；最后的淡出直接衔接既有镜头移动。
-	modulate.a = smoothstep(0.0, FADE_MS, elapsed) * (1.0 - smoothstep(DURATION_MS - FADE_MS, DURATION_MS, elapsed))
+	modulate.a = smoothstep(0.0, FADE_MS, elapsed) * (1.0 - smoothstep(DURATION_MS + HOLD_MS, TOTAL_MS, elapsed))
 	for bank: BANK in _banks: # 上下两行木框各有自己的起始方向。
 		var reveal := _row_reveal(elapsed, bank.plants) # 标题和木框使用相同显现进度。
 		var direction := -1.0 if bank.plants else 1.0 # 两组从相反方向轻轻落位。
@@ -147,4 +151,4 @@ func _draw() -> void:
 	if _progress > 0:
 		var region := Rect2(0, 0, GRASS.get_width() * _progress, GRASS.get_height()) # 按原图像素裁切。
 		draw_texture_rect_region(GRASS, Rect2(center - 224, 240, 444 * _progress, 46), region)
-	_caption(311, "%d 秒" % ceili((1.0 - _progress) * DURATION_MS * 0.001), Color("#fff2b0"), 24)
+	_caption(311, "加载完成" if _progress >= 1.0 else "%d 秒" % ceili((1.0 - _progress) * DURATION_MS * 0.001), Color("#fff2b0"), 24)
