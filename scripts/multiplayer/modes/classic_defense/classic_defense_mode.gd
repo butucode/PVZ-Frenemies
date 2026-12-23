@@ -1,4 +1,4 @@
-## 经典攻防战的单局规则。开局锁定一套植物卡组和三套进攻卡组，三波使用同一份战场参数。
+## 经典攻防战的单局规则。开局锁定一套植物卡组和一条分组进攻卡槽，三波使用同一份战场参数。
 extends BattleModeBase
 class_name ClassicDefenseMode
 
@@ -24,15 +24,7 @@ func _validate_loadout(faction: Faction, decks: Array) -> String:
 		if decks.size() != 1:
 			return "植物方只能提交一套卡组。"
 		return _validate_plant_deck(decks[0])
-	if decks.size() != _config.waves.size():
-		return "僵尸方须一次提交三波卡组。"
-	# 每波分别检查候选池、卡槽和可投放总量，跨波可重复使用同一兵种。
-	for index: int in range(_config.waves.size()):
-		# 首个未通过的波次用于引导玩家回到对应的选卡页。
-		var error := _config.waves[index].validate_deck(decks[index])
-		if not error.is_empty():
-			return "第 %d 波：%s" % [index + 1, error]
-	return ""
+	return _config.validate_attack(decks)
 
 
 ## 按房间植物池校验 [param deck]，普通卡与同种模仿卡可共存；成功返回空字符串。

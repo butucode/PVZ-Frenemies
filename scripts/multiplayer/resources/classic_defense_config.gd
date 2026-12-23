@@ -2,7 +2,7 @@
 extends BattleModeConfig
 class_name ClassicDefenseConfig
 
-## 经典模式要求开局一次提交三套进攻阵容，其他对战模式不受此限制。
+## 经典模式要求开局一次提交三组进攻卡片，其他对战模式不受此限制。
 const WAVE_COUNT: int = 3
 
 @export_group("防守方")
@@ -20,10 +20,38 @@ const WAVE_COUNT: int = 3
 @export_group("进攻节奏")
 ## 开局植物可以布防、僵尸尚不能投放的游戏秒数，0 表示直接开放首波。
 @export_range(0.0, 300.0, 1.0, "or_greater") var preparation_seconds: float = 15.0
-## 前两波清场后到下一波开放投放的游戏秒数，0 表示立即切换，不再选卡。
+## 前两波提前清场后最多休整的游戏秒数，若自动解锁更早则以解锁时间为准。
 @export_range(0.0, 300.0, 1.0, "or_greater") var intermission_seconds: float = 10.0
 ## 按进攻顺序排列的三波配置，下标 0 对应第一波。
 @export var waves: Array[DefenseWaveConfig] = []
+## 暂停时由房主随机抽取并发送短句，空列表使用默认提醒。文案不影响规则握手。
+@export var reminders := PackedStringArray()
+
+
+## 返回兵种 [param id] 首次开放的零基组号，未配置时返回 -1。
+func group_for(id: int) -> int:
+	for index: int in range(waves.size()): # 已按进攻先后排列。
+		if waves[index].get_rule(id) != null:
+			return index
+	return -1
+
+
+## 校验 [param decks] 的固定分组及每次累积解锁后的可用兵种，返回首个错误或空串。
+func validate_attack(decks: Array) -> String:
+	if decks.size() != waves.size():
+		return "请一次提交三组僵尸。"
+	var unlocked: Array[ResourceCardReference] = [] # 前面已选的兵种继续参与后续波次。
+	for index: int in range(waves.size()): # 槽位限制只作用于这一组的新增卡。
+		if decks[index].size() > waves[index].card_slots:
+			return "第 %d 组已满。" % (index + 1)
+		for card: ResourceCardReference in decks[index]: # 不接受跨组重复或提前解锁。
+			if group_for(card.content_id) != index:
+				return "僵尸须放入首次解锁的分组。"
+			unlocked.append(card)
+		var reason := waves[index].validate_deck(unlocked) # 还会检查同组重复、身份和容量。
+		if not reason.is_empty():
+			return "第 %d 波：%s" % [index + 1, reason]
+	return ""
 
 
 ## 返回经典三波攻防的固定标识，供房间区分不同玩法。
@@ -41,14 +69,14 @@ func get_room_rules() -> PackedByteArray:
 	# 双方共同使用的防守设置与进攻节奏。
 	var rules := [starting_sun, lawn_mowers, plant_slots, plant_pool, allow_imitater,
 			preparation_seconds, intermission_seconds]
-	# 每波独立比较名额、槽位、时限和完整兵种池。
+	# 每波独立比较名额、槽位、解锁间隔和完整兵种池。
 	for wave: DefenseWaveConfig in waves:
 		# 保持兵种与其独立限制的对应关系。
 		var pool := []
 		# 同一兵种跨波出现时分别写入各波参数。
 		for rule: ZombieDeploymentRule in wave.candidates:
 			pool.append([rule.zombie_type, rule.cooldown_seconds, rule.max_deployments])
-		rules.append([wave.quota, wave.card_slots, wave.deployment_seconds, pool])
+		rules.append([wave.quota, wave.card_slots, wave.unlock_seconds, pool])
 	return var_to_bytes(rules)
 
 

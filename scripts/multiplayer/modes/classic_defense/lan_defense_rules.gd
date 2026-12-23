@@ -53,22 +53,22 @@ var _field: LanFrontField
 var phase: Phase = Phase.Preparing
 ## 当前配置数组下标，休整时仍指向刚结束的波次。
 var wave: int = 0
-## 阶段剩余游戏秒数，投放时限为 0 时不倒计时。
+## 阶段剩余游戏秒数，进攻时表示距离下一组解锁的时间，末波不计时。
 var seconds: float = 0.0
 ## 植物方本局可用阳光。
 var sun: int = 0
-## 当前波可成功投放的剩余名额。
+## 当前及此前各波可成功投放的剩余总名额。
 var quota: int = 0
 ## 植物卡编号对应的剩余冷却秒数，跨波保留。
 var plant_cd: Dictionary[int, float] = {}
-## 兵种编号对应的剩余冷却秒数，每波开始清零。
+## 兵种编号对应的剩余冷却秒数，跨波保留。
 var zombie_cd: Dictionary[int, float] = {}
 ## 已成功投放的各兵种数量，不含召唤物。
 var deployed: Dictionary[int, int] = {}
-## 各波已成功入场的主动投放数，召唤物和过期名额不计入。
+## 按实际入场波次统计主动投放数，召唤物不占名额。
 var used := PackedInt32Array()
-## 超时后按波回收的剩余名额，只用于赛况和结算展示。
-var expired := PackedInt32Array()
+## 是否由一方主动投降结束，用于跳过进屋、奖杯演出。
+var surrendered := false
 ## 获胜阵营，结束前为未分配。
 var winner: BattleModeBase.Faction = BattleModeBase.Faction.None
 
@@ -80,7 +80,6 @@ func _init(settings: ClassicDefenseConfig) -> void:
 	sun = config.starting_sun
 	quota = config.waves[0].quota
 	used.resize(config.waves.size())
-	expired.resize(config.waves.size())
 
 
 ## 生成 [param plants] 阵营零基 [param wave_index] 的可选阵容，只列出已实现同步且在规则池内的角色。
@@ -95,7 +94,7 @@ func pool(plants: bool, wave_index: int) -> PackedInt32Array:
 	elif wave_index >= 0 and wave_index < config.waves.size():
 		# 每波的强力兵种和次数限制由配置决定。
 		for rule: ZombieDeploymentRule in config.waves[wave_index].candidates:
-			if ZOMBIES.has(rule.zombie_type):
+			if ZOMBIES.has(rule.zombie_type) and config.group_for(rule.zombie_type) == wave_index:
 				result.append(rule.zombie_type)
 	return result
 
@@ -103,7 +102,7 @@ func pool(plants: bool, wave_index: int) -> PackedInt32Array:
 ## [param plants] 为本机阵营，[param choices] 为各页按选择顺序排列的整数编号。
 ## 依据本地卡池还原引用，非法结构返回空数组，不接受远端资源或脚本。
 func decode(plants: bool, choices: Array) -> Array[Array]:
-	# 解码时限制页数和候选数量，卡槽上限、空页和重复角色由对局层校验。
+	# 解码时限制页数和候选数量，卡槽上限、首组非空和重复角色由对局层校验。
 	var result: Array[Array] = []
 	if choices.size() != (1 if plants else config.waves.size()):
 		return []
@@ -133,14 +132,30 @@ func submit(mode: BattleModeBase, player_id: int, choices: Array) -> String:
 	return mode.submit_loadout(player_id, decks)
 
 
-## 仅缓存本人已确认的 [param choices]，用于切波展示。阵营 [param plants] 来自房间抽签。
+## 仅缓存本人已确认的 [param choices]，用于整局固定位置展示。阵营 [param plants] 来自房间抽签。
 func remember(plants: bool, choices: Array) -> void:
 	_local_decks = decode(plants, choices)
 
 
-## 从已确认的本地手牌读取 [param plants] 阵营在 [param wave_index] 的卡槽，植物跨波不换牌。
-func deck(plants: bool, wave_index: int) -> Array[ResourceCardReference]:
-	return _local_decks[0 if plants else wave_index]
+## 返回 [param plants] 阵营固定卡槽，未选择的位置以 null 占位，切波时只更新锁定状态。
+func slots(plants: bool) -> Array[ResourceCardReference]:
+	var result: Array[ResourceCardReference] = [] # 每组独立补空，禁止后组向前挤占位置。
+	for group: int in range(_local_decks.size()): # 植物只有一组。
+		var capacity := config.plant_slots if plants else config.waves[group].card_slots # 当前组容量。
+		var end := result.size() + capacity # 固定的右边界。
+		result.append_array(_local_decks[group])
+		result.resize(end)
+	return result
+
+
+## 计算 [param id] 在 [param current] 波时的累计可用次数，扣除 [param spent] 并受共享 [param left] 限制。
+func remaining(id: int, current: int, spent: int, left: int) -> int:
+	var capacity := 0 # 未用的受限次数随共享名额一起结转。
+	for group: int in range(current + 1): # 只计已经开放的波次。
+		var rule := config.waves[group].get_rule(id) # 未解锁的兵种没有可用次数。
+		if rule != null:
+			capacity += rule.capacity(config.waves[group].quota)
+	return clampi(capacity - spent, 0, left)
 
 
 ## 双端加载完毕后将 [param field] 绑定为主机战场并启动战斗。
@@ -150,35 +165,52 @@ func start(field: LanFrontField) -> void:
 	_field.begin()
 
 
-## 主机推进 [param delta] 个游戏秒。超时仅关闭投放，剩余僵尸仍可突破防线。
+## 进入下一波时只追加名额，不回收旧兵种、冷却或尚在战斗的角色。
+func _unlock() -> void:
+	wave += 1
+	quota += config.waves[wave].quota
+	seconds = config.waves[wave].unlock_seconds if wave + 1 < config.waves.size() else 0.0
+	phase = Phase.Deploying
+
+
+## 推进 [param delta] 游戏秒，提前投完并清场可缩短等待，第三波不限时。
 func advance(delta: float) -> void:
 	if phase == Phase.Finished:
 		return
-	# 冷却统一使用主机游戏时间，不依赖两台电脑的本地时钟。
-	for timers: Dictionary in [plant_cd, zombie_cd]:
-		# 每个角色独立冷却。
-		for id: int in timers:
+	for timers: Dictionary in [plant_cd, zombie_cd]: # 两方都按主机时间计算冷却。
+		for id: int in timers: # 本局已使用过的角色编号。
 			timers[id] = maxf(0.0, timers[id] - delta)
 	seconds = maxf(0.0, seconds - delta)
-	if (phase == Phase.Preparing or phase == Phase.Resting) and seconds <= 0.0:
-		if phase == Phase.Resting:
-			wave += 1
-		phase = Phase.Deploying
-		seconds = config.waves[wave].deployment_seconds
-		quota = config.waves[wave].quota
-		deployed.clear()
-		zombie_cd.clear()
-	if phase == Phase.Deploying and (quota == 0 or (config.waves[wave].deployment_seconds > 0.0 and seconds <= 0.0)):
-		expired[wave] = quota
+	if phase == Phase.Preparing:
+		if seconds <= 0.0:
+			phase = Phase.Deploying
+			seconds = config.waves[0].unlock_seconds
+		return
+	if phase == Phase.Resting:
+		if seconds <= 0.0:
+			_unlock()
+		return
+	var last := wave + 1 == config.waves.size() # 最后一组开放后只看名额和存活数。
+	if not last and config.waves[wave].unlock_seconds > 0.0 and seconds <= 0.0:
+		_unlock()
+		return
+	if quota == 0:
 		phase = Phase.Clearing
-		seconds = 0.0
-		quota = 0
-	if phase == Phase.Clearing and _field.zombie_manager.curr_zombie_num == 0:
-		if wave + 1 == config.waves.size():
-			_finish(BattleModeBase.Faction.Plant)
-		else:
-			phase = Phase.Resting
-			seconds = config.intermission_seconds
+		if _field.zombie_manager.curr_zombie_num == 0:
+			if last:
+				_finish(BattleModeBase.Faction.Plant)
+			else:
+				phase = Phase.Resting
+				seconds = minf(seconds, config.intermission_seconds) if seconds > 0.0 else config.intermission_seconds
+
+
+## 从连接身份 [param player_id] 判定投降方，不允许无关玩家或终局重复改判。
+func surrender(player_id: int) -> void:
+	var faction := _mode.get_faction(player_id) # 胜方固定为另一席位。
+	if faction == BattleModeBase.Faction.None or phase == Phase.Finished:
+		return
+	surrendered = true
+	_finish(BattleModeBase.Faction.Zombie if faction == BattleModeBase.Faction.Plant else BattleModeBase.Faction.Plant)
 
 
 ## 锁定先到的有效结果 [param faction]，后续死亡或进屋事件不能改写它。
@@ -186,6 +218,7 @@ func _finish(faction: BattleModeBase.Faction) -> void:
 	if phase != Phase.Finished:
 		winner = faction
 		phase = Phase.Finished
+		seconds = 0.0
 
 
 ## 处理已确认发送者 [param player_id] 的操作。[param is_plant] 为真时按植物卡解释 [param id]，
@@ -198,8 +231,10 @@ func play_card(player_id: int, is_plant: bool, id: int, target: Vector2i, reques
 	var faction := BattleModeBase.Faction.Plant if is_plant else BattleModeBase.Faction.Zombie
 	if _mode.get_faction(player_id) != faction:
 		return "阵营不符"
-	# 校验本局实际携带的角色编号。
-	for card: ResourceCardReference in _mode.get_deck(faction, 1 if is_plant else wave + 1):
+	var group := 0 if is_plant else config.group_for(id) # 僵尸只查首次开放时锁定的组。
+	if group < 0 or group > wave:
+		return "该兵种尚未解锁"
+	for card: ResourceCardReference in _mode.get_deck(faction, group + 1): # 仍需实际携带。
 		if card.content_id == id:
 			if is_plant:
 				return _plant(id as CharacterRegistry.PlantType, target)
@@ -242,15 +277,15 @@ func shovel(player_id: int, target: Vector2i) -> String:
 	return ""
 
 
-## 按本波规则向 [param lane] 投放 [param id]，只有生成成功才占用一次总名额和兵种上限。
+## 按本波规则向 [param lane] 投放 [param id]，只有生成成功才消耗一次总名额和兵种次数。
 func _deploy(id: CharacterRegistry.ZombieType, lane: int) -> String:
 	if phase != Phase.Deploying or quota <= 0:
 		return "当前不能投放"
 	# 规则和计数均由房主保存，客户端只发送投放意图。
 	var rule := config.waves[wave].get_rule(id)
-	var count: int = deployed.get(id, 0) # 本波已投放该兵种的次数。
-	if rule == null or count >= rule.capacity(config.waves[wave].quota):
-		return "本波该兵种已用完"
+	var count: int = deployed.get(id, 0) # 整局已投放该兵种的次数。
+	if rule == null or remaining(id, wave, count, quota) == 0:
+		return "该兵种当前名额已用完"
 	if zombie_cd.get(id, 0.0) > 0.0:
 		return "僵尸正在冷却"
 	if not _field.deploy(id, lane):
@@ -282,6 +317,6 @@ func snapshot() -> Dictionary:
 	return {
 		"phase": phase, "wave": wave, "seconds": seconds, "quota": quota, "sun": sun,
 		"plants": plant_cd.duplicate(), "zombies": zombie_cd.duplicate(), "deployed": deployed.duplicate(),
-		"used": used.duplicate(), "expired": expired.duplicate(), "alive": _field.zombie_manager.curr_zombie_num,
+		"used": used.duplicate(), "surrendered": surrendered, "alive": _field.zombie_manager.curr_zombie_num,
 		"winner": winner,
 	}

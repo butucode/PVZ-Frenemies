@@ -2,6 +2,16 @@
 extends Node
 class_name LanBattle
 
+## 单机菜单的联机操作适配。
+const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
+## 单次暂停最多 30 秒，使用实际时钟，不受游戏倍速影响。
+const PAUSE_MS := 30000
+## 当前暂停请求者的连接编号，0 表示未暂停。
+var _pause_id := 0
+## 房主使用的自动继续截止时间，单位为毫秒。
+var _deadline := 0
+## 发给客机用于插值的本局累计战斗秒数，暂停时不增加。
+var _elapsed := 0.0
 ## 继承单机前院布局的专用场景，切换时保留大厅子树和网络接口。
 const FIELD_SCENE := preload("res://scenes/multiplayer/lan_front_field.tscn")
 ## 预加载选卡脚本，进入战场前就能解析完整的界面依赖。
@@ -16,6 +26,17 @@ const LOAD_TIMEOUT := 20.0
 const CHUNK_BYTES := 1024
 ## 普通帧解压前后的大小限制，防止损坏的分片请求分配过大缓冲区。
 const MAX_FRAME_BYTES := 256 * 1024
+
+## 结算短音效随本局一起释放，防止快速再战时上一局音效延续到新一局。
+var _ending_sound := AudioStreamPlayer.new()
+## 原版奖杯只在防守成功时生成，每局至多一个。
+var _trophy: Trophy
+## 奖杯下落与收取动画必须互斥。
+var _drop: Tween
+## 房主已确认收取，拒绝手动点击与超时的重复请求。
+var _collected := false
+## 演出完成后才允许参与再战表决。
+var _result_ready := false
 
 ## 已经分配阵营的房间，房主和客机使用相同的相对节点路径。
 @onready var _room: LanRoom = $"../Room"
@@ -55,6 +76,9 @@ var _missing := 0
 
 ## 双方独立选卡，只有本机确认后的编号发给房主，尚未确认的草稿不出本机。
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_ending_sound.bus = &"SFX"
+	add_child(_ending_sound)
 	# 房主从本局参数副本取值，客机使用握手通过的本地参数。
 	var config := _room.mode_config as ClassicDefenseConfig
 	if _room.is_host:
@@ -125,6 +149,7 @@ func _enter_field() -> void:
 	_hud.show()
 	_hud.set_process_input(true)
 	_field = FIELD_SCENE.instantiate()
+	_field.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_field.authoritative = _room.is_host
 	if _room.is_host:
 		_field.game_para = _room.active_match.create_level_data()
@@ -171,16 +196,46 @@ func _physics_process(delta: float) -> void:
 		if _silence >= STALL_SECONDS:
 			_hud.show_stall(true)
 			return
-		_sync.interpolate(delta)
 		return
+	if _pause_id != 0:
+		# 暂停期间仍发送心跳，客机照常检测网络中断。
+		_wait -= delta
+		if Time.get_ticks_msec() >= _deadline:
+			_set_pause(0)
+			_publish(true)
+		elif _wait <= 0.0:
+			_publish(false)
+			_wait = 0.25
+		return
+	_elapsed += delta
 	# 即使在物理帧之间收到进屋事件，也要确保发出可靠终局帧。
 	var previous := _rules.phase
+	var previous_wave := _rules.wave # 自动解锁可能不改变投放阶段。
 	_rules.advance(delta)
 	_wait -= delta
-	if previous != _rules.phase or _rules.phase == LanDefenseRules.Phase.Finished:
+	if previous_wave != _rules.wave or previous != _rules.phase or _rules.phase == LanDefenseRules.Phase.Finished:
 		_publish(true)
 	elif _wait <= 0.0:
 		_publish(false)
+
+
+## 客机按渲染帧间隔 [param delta] 移动显示实例，不受物理帧率限制。
+func _process(delta: float) -> void:
+	if _running and not _room.is_host and _pause_id == 0 and _silence < STALL_SECONDS:
+		_sync.interpolate(delta)
+
+
+## 由房主快照切换暂停发起人 [param player]。只暂停普通游戏节点，房间与联机菜单继续处理。
+func _set_pause(player: int) -> void:
+	if _pause_id != player:
+		_pause_id = player
+		get_tree().paused = player != 0
+
+
+## 暂停时发生断线或切场景也必须恢复单机和大厅的正常处理。
+func _exit_tree() -> void:
+	if _pause_id != 0:
+		_set_pause(0)
 
 
 ## 从本地操作层接收 [param action]、角色或阳光编号 [param id]、行列 [param target] 和波次 [param wave]。
@@ -209,6 +264,29 @@ func _request(number: int, action: int, id: int, target: Vector2i, wave: int) ->
 ## 房主根据 [param sender] 处理 [param action]。使用 [param id]、[param target] 和 [param wave] 重新校验，
 ## 成功则双方收取相同的新帧，错误只反馈给操作方。
 func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) -> void:
+	if _rules.phase == LanDefenseRules.Phase.Finished:
+		return
+	if _pause_id != 0:
+		if action == MENU.Request.Resume and sender == _pause_id:
+			_set_pause(0)
+			_publish(true)
+		elif action == MENU.Request.Urge and sender != _pause_id:
+			var lines := _rules.config.reminders # 文案由房主配置，客机只发送催促请求。
+			var line := "快回来，草坪等你呢！" if lines.is_empty() else lines[randi_range(0, lines.size() - 1)].left(60) # 限制显示长度。
+			if _pause_id == LanRoom.HOST_ID:
+				_hud.menu.nudge(line)
+			else:
+				_nudge.rpc_id(_pause_id, line)
+		return
+	if action == MENU.Request.Pause:
+		_deadline = Time.get_ticks_msec() + PAUSE_MS
+		_set_pause(sender)
+		_publish(true)
+		return
+	if action == MENU.Request.Surrender:
+		_rules.surrender(sender)
+		_publish(true)
+		return
 	# 未知操作没有副作用。
 	var reason := "未知的战斗操作"
 	match action:
@@ -226,6 +304,13 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 		_rejected.rpc_id(sender, reason)
 
 
+## 只允许房主向暂停申请人转发选出的 [param line]，普通消息无法触发抖动。
+@rpc("authority", "call_remote", "reliable")
+func _nudge(line: String) -> void:
+	if _running and _pause_id == multiplayer.get_unique_id():
+		_hud.menu.nudge(line)
+
+
 ## 将房主拒绝本次操作的 [param reason] 显示给客机。
 @rpc("authority", "call_remote", "reliable")
 func _rejected(reason: String) -> void:
@@ -240,7 +325,15 @@ func _publish(confirmed: bool) -> void:
 	# 规则与实体来自同一物理时刻，主机界面也使用这份快照。
 	var state := _rules.snapshot()
 	state.match_number = _room.match_number
+	state.pause_id = _pause_id
+	state.pause_left = ceili(maxi(0, _deadline - Time.get_ticks_msec()) / 1000.0) if _pause_id else 0
+	state.elapsed = _elapsed
 	var entities := _sync.capture() # 本帧全部可见实体的定长记录。
+	if state.phase == LanDefenseRules.Phase.Finished:
+		state.fall = _field.last_fall
+		if is_instance_valid(_field.intruder):
+			state.intruder = _field.intruder.get_meta(LanFieldSync.ID_KEY, 0)
+			state.intruder_type = _field.intruder.zombie_type
 	if confirmed:
 		_confirm.rpc_id(_room.guest_id, _frame, state, entities)
 	else:
@@ -308,7 +401,8 @@ func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 	_hud.show_stall(false)
 	_running = true
 	_frame = serial
-	_sync.display(entities, state.phase == LanDefenseRules.Phase.Finished)
+	_set_pause(state.pause_id)
+	_sync.display(entities, state.phase == LanDefenseRules.Phase.Finished or _pause_id != 0, state.elapsed)
 	_show(state, entities)
 
 
@@ -323,11 +417,120 @@ func _show(state: Dictionary, entities: PackedInt32Array) -> void:
 		_running = false
 		_field.main_game_progress = MainGameManager.E_MainGameProgress.GAME_OVER
 		_field.process_mode = Node.PROCESS_MODE_DISABLED
+		_present_end(state)
+
+
+## 按可靠终局 [param state] 选择演出路径，房主已确定胜方，不再推进战斗。
+func _present_end(state: Dictionary) -> void:
+	if not is_inside_tree():
+		return
+	if state.surrendered:
+		_show_result()
+		return
+	if state.winner == BattleModeBase.Faction.Zombie:
+		_sync.enter_house(state.get("intruder", 0), state.get("intruder_type", 1))
+		_field.camera_2d.process_mode = Node.PROCESS_MODE_ALWAYS
+		await get_tree().create_timer(1.0).timeout
+		_field.camera_2d.move_to(Vector2(-200, 0), 2.0)
+		_play_ending(preload("res://assets/audio/SFX/progress/losemusic.ogg"))
+		await get_tree().create_timer(3.0).timeout
+		_play_ending(preload("res://assets/audio/SFX/progress/scream.ogg"))
+		_field.ui_remind_word.reparent(_hud, false)
+		_field.ui_remind_word.zombie_won_word_appear()
+		await get_tree().create_timer(2.0).timeout
+		_field.ui_remind_word.hide()
+		_show_result()
+	else:
+		_drop_trophy(state.fall)
+
+
+## 在最后一个敌人的世界坐标 [param point] 掉落奖杯。两端使用同一抛物线，边缘奖杯落回可点区域。
+func _drop_trophy(point: Vector2) -> void:
+	_trophy = SceneRegistry.TROPHY.instantiate()
+	_trophy.presentation_only = true
+	_hud.add_child(_trophy)
+	_trophy.position = get_viewport().get_canvas_transform() * point
+	var landing := _trophy.position.clamp(Vector2(165, 130), Vector2(910, 537)) # 逻辑屏幕内落点。
+	_drop = _trophy.create_tween().set_parallel()
+	_drop.tween_property(_trophy, "position:x", landing.x, 1.0)
+	_drop.tween_property(_trophy, "position:y", landing.y - 55.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_drop.tween_property(_trophy, "position:y", landing.y, 0.5).set_delay(0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_trophy.get_node("TrophyButton").disabled = not _hud._plants
+	_trophy.pickup_requested.connect(_claim_trophy)
+	if _room.is_host:
+		get_tree().create_timer(5.0, true, false, true).timeout.connect(_award)
+
+
+## 植物方手动收取，客机只上报局号。
+func _claim_trophy() -> void:
+	if _hud._plants and not _collected:
+		if _room.is_host:
+			_award()
+		else:
+			_claim.rpc_id(LanRoom.HOST_ID, _room.match_number)
+
+
+## 房主校验请求的 [param number] 和发送者的阵营，攻击方不能代领。
+@rpc("any_peer", "call_remote", "reliable")
+func _claim(number: int) -> void:
+	if _room.is_host and number == _room.match_number and multiplayer.get_remote_sender_id() == _room.plant_id:
+		_award()
+
+
+## 手动收取和五秒超时共用此入口，只发送一次可靠确认。
+func _award() -> void:
+	if not _collected and is_instance_valid(_trophy) and _room.guest_id != 0:
+		_collect.rpc_id(_room.guest_id, _room.match_number)
+		_collect(_room.match_number)
+
+
+## 展示第 [param number] 局奖杯收取动画，仅播放单机特效，不发送单机通关事件。
+@rpc("authority", "call_remote", "reliable")
+func _collect(number: int) -> void:
+	if _collected or not _ended or number != _room.match_number or _hud._state.surrendered:
+		return
+	if not is_instance_valid(_trophy):
+		return
+	_collected = true
+	_drop.kill()
+	_trophy.play_pickup(get_viewport().get_visible_rect().size * 0.5)
+	await get_tree().create_timer(5.0).timeout
+	_trophy.queue_free()
+	_show_result()
+
+
+## 通过原版音效总线播放本局的 [param stream]，再战或离开会自动停止。
+func _play_ending(stream: AudioStream) -> void:
+	_ending_sound.stream = stream
+	_ending_sound.play()
+
+
+## 显示各自视角的结果，停止背景音乐。投降不触发草坪动画，仅使用对应阵营的本地音效。
+func _show_result() -> void:
+	if _result_ready:
+		return
+	_result_ready = true
+	var state := _hud._state # 已冻结的终局快照。
+	var defended: bool = state.winner == BattleModeBase.Faction.Plant # 共用获胜阵营。
+	var won := defended == _hud._plants # 本人胜负。
+	var reason := "植物守住了全部进攻" if defended else "僵尸突破防线，进入了房子" # 双方共享自然终局原因。
+	if state.surrendered:
+		reason = "对方已投降" if won else "你已投降"
+	_hud.menu.show()
+	_hud.menu.result(won, reason)
+	SoundManager.bgm_play.stop()
+	if state.surrendered:
+		if not won:
+			_play_ending(preload("res://assets/audio/SFX/progress/losemusic.ogg"))
+		elif defended:
+			_play_ending(preload("res://assets/audio/SFX/progress/winmusic.ogg"))
+		else:
+			_play_ending(preload("res://assets/audio/sounds/evillaugh.ogg"))
 
 
 ## 本人确认再战。仅结算界面开放，单方确认不会提前清空对局。
 func _vote_again() -> void:
-	if not _ended:
+	if not _result_ready:
 		return
 	if _room.is_host:
 		_host_again = true

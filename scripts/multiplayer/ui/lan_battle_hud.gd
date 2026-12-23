@@ -12,10 +12,8 @@ signal rematch
 ## 战斗操作类型，阵营权限由房主独立校验。
 enum Action { Plant, Deploy, Collect, Shovel }
 
-## 独立于角色槽位的铲子按钮和单机图标。
-const SHOVEL := Rect2(657, 7, 57, 60)
-## 仅作视觉提示，实际铲除由主机执行。
-const SHOVEL_ICON := preload("res://assets/image/ui/ui_card/Shovel.png")
+## 原版铲子容器边界，位于十格种子栏右侧。
+const SHOVEL := Rect2(730, 0, 76, 79)
 ## 铲子手持状态的特殊下标，不与任何卡槽共用。
 const TOOL := -2
 
@@ -25,19 +23,18 @@ const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 const INK := Color("#402b1e")
 ## 回合与操作提示的高亮色。
 const GOLD := Color("#ffdf75")
-## 单行卡槽的起始横坐标，左侧保留资源区。
-const CARDS_X := 111.0
-## 战斗中确认离开的按钮位置，屏幕采用前院的 1066×600 逻辑分辨率。
-const EXIT := Rect2(973, 16, 80, 42)
-## 弹窗内返回大厅的按钮。
-const ACCEPT := Rect2(437, 336, 192, 46)
-## 结算时结束房间的独立按钮。
-const QUIT := Rect2(342, 343, 169, 44)
-## 结算时申请再来一局的按钮。
-const AGAIN := Rect2(532, 343, 191, 44)
-## 当前阶段的显示名称，顺序与规则枚举一致。
-const PHASE_NAMES := ["布防", "进攻", "清场", "休整", "结束"]
-
+## 与选卡界面共用同一条种子栏。
+const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
+## 只修改本局菜单节点的联机适配器。
+const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
+## 一整局保持固定顺序的卡槽。
+var bank := BANK.new()
+## 音量、投降、暂停、催促和再战操作。
+var menu := MENU.new()
+## 单机原版旗帜进度条。
+var flags: FlagProgressBar
+## 本局原版铲子。
+var shovel: Control
 ## 界面命中检测所用的本地前院。
 var _field: LanFrontField
 ## 当前玩法的卡池与兵种限制。
@@ -48,10 +45,8 @@ var _plants: bool
 var _state: Dictionary = {}
 ## 当前可见的实体记录，供阳光拾取和血条定位使用。
 var _entities := PackedInt32Array()
-## 当前卡槽内容，切波时更新。
+## 固定卡槽中的引用，null 表示空槽。
 var _cards: Array[ResourceCardReference] = []
-## 按槽位存放静态角色缩略图，不触发动画或战斗。
-var _icons: Array[Node2D] = []
 ## 选卡时的落点虚影，切换卡牌及取消选择时回收。
 var _preview: Node2D
 ## 已选卡槽下标，-1 代表空手，铲子使用 [constant TOOL]。
@@ -60,6 +55,8 @@ var _selected := -1:
 		if value == _selected:
 			return
 		_selected = value
+		if not _state.is_empty():
+			bank.refresh(_state, _rules, value)
 		if is_instance_valid(_preview):
 			_preview.hide()
 			_preview.queue_free()
@@ -70,16 +67,10 @@ var _selected := -1:
 			_preview.scale = Vector2.ONE * (1.85 if _plants else 2.1)
 			add_child(_preview)
 			_position_preview()
-## 是否正等待退出确认，弹窗不暂停联机对局。
-var _confirm_exit := false
 ## 仅本机可见的操作反馈。
 var _notice := ""
 ## 操作反馈消失的本机时间，单位为毫秒。
 var _notice_end := 0
-## 终局再战选择由主机确认，其他阶段保持默认值。
-var _mine_again := false
-## 对手已同意时显示邀请提示。
-var _opponent_again := false
 ## 暂时未收到主机帧时保留原场景，禁止积压陈旧操作。
 var _stalled := false
 
@@ -95,9 +86,7 @@ func show_stall(stalled: bool) -> void:
 
 ## 根据房主确认的本人意愿 [param mine] 以及对手意愿 [param other] 更新结算按钮。
 func show_votes(mine: bool, other: bool) -> void:
-	_mine_again = mine
-	_opponent_again = other
-	queue_redraw()
+	menu.votes(mine, other)
 
 
 ## 绑定前院 [param field]、规则 [param rules] 和本机阵营 [param plants]，等待第一帧。
@@ -105,44 +94,74 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	_field = field
 	_rules = rules
 	_plants = plants
+	_cards = _rules.slots(plants)
+	add_child(bank)
+	bank.setup(rules, plants, false)
+	for index: int in range(_cards.size()): # 原位保留未解锁和未选择的格子。
+		if _cards[index] != null:
+			bank.place(index, _cards[index], false)
+	shovel = field.get_node("CanvasLayerCardSlot/CardSlotRoot/CardSlotContainer/ShovelContainer/UIShovel")
+	shovel.reparent(self, false)
+	shovel.position = SHOVEL.position
+	shovel.visible = plants
+	BANK.ignore_input(shovel)
+	flags = preload("res://scenes/ui/flag_progress_bar.tscn").instantiate()
+	add_child(flags)
+	flags.position = Vector2(890, 567)
+	flags.create_flag(rules.config.waves.size())
+	BANK.ignore_input(flags)
+	menu.z_index = 5
+	add_child(menu)
+	menu.setup(field)
+	menu.request.connect(_request_menu)
+	menu.again.connect(rematch.emit)
+	menu.leave.connect(leave.emit)
 	queue_redraw()
+
+
+## 发送菜单 [param action] 时不携带额外玩家身份。
+func _request_menu(action: int) -> void:
+	if not _state.is_empty() and not _finished():
+		command.emit(action, 0, Vector2i.ZERO, _state.wave)
 
 
 ## 用主机确认的 [param state] 和 [param entities] 刷新画面，不自行计算剩余资源。
 func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
-	if state.phase == LanDefenseRules.Phase.Finished:
-		_selected = -1
-	if not _state.is_empty() and _state.phase != state.phase:
-		if state.phase == LanDefenseRules.Phase.Clearing:
-			tell("投放时间已到，剩余僵尸继续进攻" if state.expired[state.wave] > 0 else "本波已全部投放，等待清场")
+	if _state.is_empty() or _state.phase != state.phase or _state.wave != state.wave:
+		if state.phase == LanDefenseRules.Phase.Deploying:
+			tell("第 %d 波开始" % (state.wave + 1))
 		elif state.phase == LanDefenseRules.Phase.Resting:
-			tell("防守成功，第 %d 波即将开始" % (state.wave + 2))
-		elif state.phase == LanDefenseRules.Phase.Deploying:
-			tell("第 %d 波开始，僵尸可以投放了" % (state.wave + 1))
-	if _state.is_empty() or state.wave != _state.wave:
-		_selected = -1
-		_cards = _rules.deck(_plants, state.wave)
-		# 释放过期卡槽，波间不会再要求玩家选卡。
-		for icon: Node2D in _icons:
-			icon.queue_free()
-		_icons.clear()
-		# 使用目录中的角色静态预览，每张牌只创建一次。
-		for index: int in range(_cards.size()):
-			# 缩略图的中心固定在卡槽上半部。
-			var icon: Node2D = AllCards.create_static_preview(_cards[index])
-			icon.position = Vector2(_slot(index).get_center().x, 29)
-			add_child(icon)
-			_icons.append(icon)
-	if not _plants and state.phase != LanDefenseRules.Phase.Deploying:
-		_selected = -1
+			tell("稍作休整，下一波即将开始")
+		if not _plants and state.phase != LanDefenseRules.Phase.Deploying:
+			_selected = -1
 	if not _state.is_empty() and state.sun > _state.sun and _plants:
 		SoundManager.play_other_SFX("points")
 	_state = state
 	_entities = entities
 	if _finished():
-		_confirm_exit = false
-		# 清场可能不到两秒就结束，结算后不再保留上一阶段的操作提示。
+		_selected = -1
 		_notice_end = 0
+		bank.hide()
+		flags.hide()
+		shovel.hide()
+		menu.hide()
+		queue_redraw()
+		return
+	if state.pause_id != 0 or menu.page != MENU.Page.Closed:
+		_selected = -1
+	menu.set_pause(state.pause_id != 0, state.pause_id == multiplayer.get_unique_id(), state.pause_left)
+	bank.refresh(state, _rules, _selected)
+	# 波次进度只显示开放阶段，不展示任何投放数字。
+	var fraction := 0.0 # 临近下一组时逐渐逼近旗帜。
+	var interval := _rules.config.waves[state.wave].unlock_seconds # 最后一组不再倒计时。
+	if state.phase in [LanDefenseRules.Phase.Resting, LanDefenseRules.Phase.Clearing]:
+		fraction = 1.0
+	elif state.phase == LanDefenseRules.Phase.Deploying:
+		fraction = clampf(1.0 - state.seconds / interval, 0.0, 1.0) if interval > 0.0 else 0.5
+	flags.set_progress((state.wave + fraction) * 100.0 / _rules.config.waves.size())
+	for index: int in range(flags.flag_arr.size()): # 已开启的波次升旗。
+		if index <= state.wave and state.phase != LanDefenseRules.Phase.Preparing:
+			flags.flag_arr[index].up_flag()
 	queue_redraw()
 
 
@@ -158,16 +177,17 @@ func _finished() -> bool:
 	return not _state.is_empty() and _state.phase == LanDefenseRules.Phase.Finished
 
 
-## 返回 [param index] 对应的逻辑区域，按可用空间和卡数调整间距。
+## 返回 [param index] 在原版种子栏中的命中矩形。
 func _slot(index: int) -> Rect2:
-	# 卡槽区右侧保留波次、计时和退出操作。
-	var step := minf(66.0, (544.0 if _plants else 604.0) / maxi(1, _cards.size()))
-	return Rect2(CARDS_X + step * index, 5, step - 4, 65)
+	return bank.slot(index)
 
 
 ## [param index] 对应的卡槽被再次点击时取消，超出实际卡数时忽略。
 func _select(index: int) -> void:
-	if index >= 0 and index < _cards.size() and not _confirm_exit and not _finished() and not _stalled:
+	if index >= 0 and index < _cards.size() and _cards[index] != null and not _finished() and not _stalled:
+		if not _plants and bank.groups[index] > _state.wave:
+			tell("第 %d 波解锁" % (bank.groups[index] + 1))
+			return
 		if not _plants and _state.phase != LanDefenseRules.Phase.Deploying:
 			tell("请等进攻阶段开始后再投放")
 			return
@@ -181,31 +201,31 @@ func _select(index: int) -> void:
 			tell("阳光不足")
 			return
 		if not _plants and _remaining(id) <= 0:
-			tell("该兵种本波已用完")
+			tell("该兵种当前名额已用完")
 			return
 		_selected = -1 if _selected == index else index
 		queue_redraw()
 
 
-## 键盘 [param event] 支持数字键选卡和 Esc 取消或确认离开。
+## 键盘 [param event] 支持数字键选卡，Esc 先取消选中，再切换菜单。
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
-			if _selected != -1 and not _finished():
-				_selected = -1
-			elif _finished():
-				leave.emit()
-			else:
-				_confirm_exit = not _confirm_exit
-			queue_redraw()
-		elif event.keycode == KEY_S and _plants and not _confirm_exit and not _finished() and not _stalled:
-			_selected = -1 if _selected == TOOL else TOOL
-			queue_redraw()
-		elif event.keycode >= KEY_0 and event.keycode <= KEY_9:
-			_select(9 if event.keycode == KEY_0 else event.keycode - KEY_1)
+	if _state.is_empty() or _finished() or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if event.keycode == KEY_ESCAPE:
+		if _selected != -1:
+			_selected = -1
 		else:
-			return
-		get_viewport().set_input_as_handled()
+			menu.toggle()
+	elif menu.page != MENU.Page.Closed or _stalled:
+		return
+	elif event.keycode in [KEY_S, KEY_F] and _plants:
+		_selected = -1 if _selected == TOOL else TOOL
+	elif event.keycode >= KEY_0 and event.keycode <= KEY_9:
+		_select(9 if event.keycode == KEY_0 else event.keycode - KEY_1)
+	else:
+		return
+	queue_redraw()
+	get_viewport().set_input_as_handled()
 
 
 ## 将鼠标 [param event] 转换为操作意图。右键取消，左键优先拾取阳光，其次使用选中的卡。
@@ -217,7 +237,6 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event.button_index == MOUSE_BUTTON_RIGHT:
 		_selected = -1
-		_confirm_exit = false
 		queue_redraw()
 	elif event.button_index == MOUSE_BUTTON_LEFT:
 		_click(event.position)
@@ -225,25 +244,7 @@ func _gui_input(event: InputEvent) -> void:
 
 ## 按逻辑屏幕坐标 [param point] 查找目标。服务器会再次检查阵营、卡组、坐标和资源。
 func _click(point: Vector2) -> void:
-	if _finished():
-		if QUIT.has_point(point) or EXIT.has_point(point):
-			leave.emit()
-		elif AGAIN.has_point(point) and not _mine_again:
-			rematch.emit()
-		return
-	if _confirm_exit:
-		if ACCEPT.has_point(point):
-			leave.emit()
-		else:
-			_confirm_exit = false
-			queue_redraw()
-		return
-	if EXIT.has_point(point):
-		_selected = -1
-		_confirm_exit = true
-		queue_redraw()
-		return
-	if _state.is_empty() or _stalled:
+	if _state.is_empty() or _finished() or _stalled or menu.page != MENU.Page.Closed:
 		return
 	# 在顶部卡槽选取角色。
 	for index: int in range(_cards.size()):
@@ -331,99 +332,20 @@ func _draw_field() -> void:
 		draw_rect(Rect2(pos + Vector2.ONE, Vector2(38.0 * maxi(0, hp) / maximum, 3)), Color.GREEN_YELLOW if plant else Color.SALMON)
 
 
-## 兵种 [param id] 同时受到整波名额和单兵种上限限制，返回当前还能投放的次数。
+## [param id] 的剩余次数同时受总名额与累计兵种上限约束。
 func _remaining(id: int) -> int:
-	# 只读取当前波的额度和使用记录。
-	var wave := _rules.config.waves[_state.wave]
-	return mini(_state.quota, wave.get_rule(id).capacity(wave.quota) - _state.deployed.get(id, 0))
+	return _rules.remaining(id, _state.wave, _state.deployed.get(id, 0), _state.quota)
 
 
-## 绘制 [param index] 的费用或剩余名额，冷却秒数优先显示。
-func _draw_card(index: int) -> void:
-	# 使用卡牌身份查询本机已校验的配置。
-	var id := _cards[index].content_id
-	var area := _slot(index) # 当前卡片背景和命中区域。
-	var cooldown: float = (_state.plants if _plants else _state.zombies).get(id, 0.0) # 单卡剩余冷却秒数。
-	var value: int # 植物的费用或兵种本波还能使用的次数。
-	if _plants:
-		value = CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]
-	else:
-		value = _remaining(id)
-	# 变暗仅为提示，最终能否使用由主机判断。
-	var locked: bool = cooldown > 0.0 or (_state.sun < value if _plants else value <= 0 or _state.phase != LanDefenseRules.Phase.Deploying)
-	_icons[index].modulate = Color("#929292") if locked else Color.WHITE
-	draw_rect(area, Color("#988873") if locked else Color("#f3dda1"))
-	draw_rect(area, GOLD if _selected == index else Color("#754d31"), false, 3)
-	if _selected == index:
-		draw_rect(Rect2(area.position.x, 69, area.size.x, 5), GOLD)
-	elif not locked and area.has_point(get_local_mouse_position()):
-		draw_rect(area, Color("#fbf4c9"), false, 2)
-	_label(Rect2(area.position + Vector2(0, 44), Vector2(area.size.x, 18)),
-			"%d秒" % ceili(cooldown) if cooldown > 0.0 else (str(value) if _plants else "×%d" % value), 15, INK)
-
-
-## 在房屋左侧显示三波实际投放进度。剩余名额与场上存活数分开显示，清场中仍有可能进屋。
-func _draw_progress() -> void:
-	draw_rect(Rect2(8, 89, 131, 158), Color("#30271be6"))
-	_label(Rect2(9, 94, 129, 24), "投放进度", 17, GOLD)
-	# 绿色为已经投放的名额，未用或超时收回的部分保持灰色。
-	for page: int in range(_rules.config.waves.size()):
-		# 进度按该波的固定总额度计算。
-		var limit := _rules.config.waves[page].quota
-		var top := 119 + page * 29 # 每一行的纵向起点。
-		_label(Rect2(11, top, 125, 20), "第%d波    %d/%d" % [page + 1, _state.used[page], limit], 14, GOLD if page == _state.wave else Color.WHITE)
-		draw_rect(Rect2(19, top + 21, 109, 4), Color("#897a68"))
-		draw_rect(Rect2(19, top + 21, 109.0 * _state.used[page] / limit, 4), Color("#98d55a"))
-	_label(Rect2(9, 211, 129, 25), "场上 %d 只" % _state.alive, 17, Color.WHITE)
-
-
-## 顶栏、场地指示及独立的加载、退出和结算提示。对局结束后保留最终场地。
+## 显示场地指示与必要的阶段提示，终局演出和菜单由原版控件承担。
 func _draw() -> void:
-	if not _state.is_empty():
-		_draw_field()
-	draw_rect(Rect2(0, 0, size.x, 75), Color("#38291ff7"))
-	draw_rect(Rect2(0, 73, size.x, 3), Color("#996538"))
-	_label(Rect2(4, 7, 101, 24), "植物方" if _plants else "僵尸方", 20, Color("#bcf777") if _plants else Color("#d1bdff"))
-	_label(EXIT, "离开", 19, GOLD)
-	draw_rect(EXIT, Color("#95734e"), false, 2)
-	if _state.is_empty():
-		_label(Rect2(200, 12, 670, 54), "正在等待双方进入草坪…", 22)
-	else:
-		_draw_progress()
-		_label(Rect2(4, 35, 101, 31), "阳光 %d" % _state.sun if _plants else "名额 %d" % _state.quota, 18, GOLD)
-		# 按玩家实际出战顺序显示卡牌。
-		for index: int in range(_cards.size()):
-			_draw_card(index)
-		if _plants:
-			draw_rect(SHOVEL, GOLD if _selected == TOOL else Color("#926e45"))
-			draw_texture_rect(SHOVEL_ICON, SHOVEL.grow(-4), false)
-		# 中途进屋会保留投放剩余时间，结算时只显示终局阶段。
-		var clock := "  %d秒" % ceili(_state.seconds) if not _finished() and _state.seconds > 0.0 else ""
-		_label(Rect2(722, 5, 242, 32), "第 %d/%d 波   %s%s" % [_state.wave + 1, _rules.config.waves.size(), PHASE_NAMES[_state.phase], clock], 19, GOLD)
-		if not _finished():
-			_label(Rect2(722, 39, 242, 25), "点格种植 · 点击阳光收取" if _plants else "选择卡牌 · 点击整行投放", 15)
+	if _state.is_empty() or _finished():
+		return
+	_draw_field()
+	if _selected == TOOL:
+		draw_rect(SHOVEL.grow(2), GOLD, false, 3)
+	if _state.phase in [LanDefenseRules.Phase.Preparing, LanDefenseRules.Phase.Resting]:
+		_label(Rect2(803, 10, 154, 32), ("布防 %d 秒" if _state.phase == LanDefenseRules.Phase.Preparing else "休整 %d 秒") % ceili(_state.seconds), 18, INK)
 	if _stalled or Time.get_ticks_msec() < _notice_end:
-		draw_rect(Rect2(337, 83, 392, 35), Color("#442515ee"))
-		_label(Rect2(337, 83, 392, 35), "连接不稳定，等待房主同步…" if _stalled else _notice, 18, GOLD)
-	if _finished() or _confirm_exit:
-		draw_rect(Rect2(0, 75, size.x, size.y - 75), Color(0, 0, 0, 0.45))
-		draw_rect(Rect2(313, 204, 440, 204), Color("#422e22"))
-		draw_rect(Rect2(313, 204, 440, 204), Color("#bb8c59"), false, 4)
-		# 本机依据同一获胜阵营给出结果，不重新判胜。
-		var title := "确定离开房间？"
-		var hint := "对战仍在进行，点击窗外继续" # 等待确认期间不暂停。
-		if _finished():
-			# 胜方固定，双方的标题分别展示胜负。
-			var defended: bool = _state.winner == BattleModeBase.Faction.Plant
-			title = "你赢了！" if _plants == defended else "你输了"
-			hint = "植物守住了全部进攻" if defended else "僵尸突破防线，进入了房子"
-		_label(Rect2(323, 228, 420, 48), title, 34, GOLD)
-		_label(Rect2(323, 279, 420, 37), hint, 19)
-		if _finished():
-			draw_rect(QUIT, Color("#89543d"))
-			_label(QUIT, "离开房间", 19)
-			draw_rect(AGAIN, Color("#65624b") if _mine_again else Color("#61832b"))
-			_label(AGAIN, "等待对方…" if _mine_again else ("接受再战" if _opponent_again else "再来一局"), 19)
-		else:
-			draw_rect(ACCEPT, Color("#61832b"))
-			_label(ACCEPT, "离开房间", 20)
+		draw_rect(Rect2(337, 108, 392, 35), Color("#442515ee"))
+		_label(Rect2(337, 108, 392, 35), "连接不稳定，等待房主同步…" if _stalled else _notice, 18, GOLD)

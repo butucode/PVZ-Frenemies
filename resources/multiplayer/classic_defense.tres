@@ -30,7 +30,7 @@ resource_name = "第1波"
 script = ExtResource("wave")
 quota = 15
 card_slots = 3
-deployment_seconds = 120.0
+unlock_seconds = 120.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_1_Norm"), SubResource("Rule_1_Cone"), SubResource("Rule_1_Paper")])
 
 [sub_resource type="Resource" id="Rule_2_Norm"]
@@ -79,8 +79,8 @@ max_deployments = 8
 resource_name = "第2波"
 script = ExtResource("wave")
 quota = 25
-card_slots = 5
-deployment_seconds = 150.0
+card_slots = 3
+unlock_seconds = 150.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_2_Norm"), SubResource("Rule_2_Cone"), SubResource("Rule_2_Paper"), SubResource("Rule_2_Bucket"), SubResource("Rule_2_Pole"), SubResource("Rule_2_Screen")])
 
 [sub_resource type="Resource" id="Rule_3_Norm"]
@@ -150,8 +150,8 @@ max_deployments = 3
 resource_name = "第3波"
 script = ExtResource("wave")
 quota = 40
-card_slots = 7
-deployment_seconds = 180.0
+card_slots = 4
+unlock_seconds = 0.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_3_Norm"), SubResource("Rule_3_Cone"), SubResource("Rule_3_Paper"), SubResource("Rule_3_Bucket"), SubResource("Rule_3_Pole"), SubResource("Rule_3_Screen"), SubResource("Rule_3_Football"), SubResource("Rule_3_Ladder"), SubResource("Rule_3_Gargantuar")])
 
 [resource]
@@ -165,3 +165,4 @@ allow_imitater = false
 preparation_seconds = 15.0
 intermission_seconds = 10.0
 waves = Array[ExtResource("wave")]([SubResource("Wave_1"), SubResource("Wave_2"), SubResource("Wave_3")])
+reminders = PackedStringArray("等你这会儿，向日葵都打了三个哈欠。", "战术想好了没？隔壁蜗牛都到家了！", "你是在等下一季春天吗？", "草坪都快长成森林啦！")

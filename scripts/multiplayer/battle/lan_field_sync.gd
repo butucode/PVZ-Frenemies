@@ -52,6 +52,16 @@ var _suns: Dictionary[int, Sun] = {}
 var _views: Dictionary[int, Node2D] = {}
 ## 客机上一帧位置更新后的目标点，平滑显示连续移动的对象。
 var _targets: Dictionary[int, Vector2] = {}
+## 每次快照到达时的本地起点。线性插值避免追赶目标时周期性减速。
+var _origins: Dictionary[int, Vector2] = {}
+## 上一份应用的房主战斗时间，单位为游戏秒。
+var _stamp := -1.0
+## 这一段快照间隔和已经渲染的游戏秒数。
+var _interval := 0.0
+## 上一份快照到达后的渲染时长，收到新帧后归零。
+var _age := 0.0
+## 飞行中的弹丸可短暂按速度外推，超出半个快照周期后等待确认。
+var _velocity: Dictionary[int, Vector2] = {}
 ## 按原动画库缓存去掉方法调用轨道的展示副本，释放本局时一起清除。
 var _visual_libraries: Dictionary[AnimationLibrary, AnimationLibrary] = {}
 
@@ -167,12 +177,19 @@ static func point(data: PackedInt32Array, offset: int) -> Vector2:
 	return Vector2(data[offset + Slot.X], data[offset + Slot.Y])
 
 
-## 客机根据完整快照 [param data] 增删和校正展示对象；[param final_frame] 为真时立即对齐终局位置。
-func display(data: PackedInt32Array, final_frame: bool) -> void:
+## 客机根据完整快照 [param data] 增删和校正展示对象；[param final_frame] 为真时立即对齐暂停或终局位置。[param stamp] 为主机模拟秒数。
+func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 	if data.size() % Slot.SIZE != 0:
 		return
 	# 只保留最新快照包含的目标，下一帧可自行纠正丢包造成的缺失。
-	_targets.clear()
+	var prior := _targets # 上一帧的权威坐标，速度不从插值坐标反推。
+	_targets = {}
+	_origins.clear()
+	_velocity.clear()
+	var step := stamp - _stamp # 处理丢帧及操作产生的额外快照。
+	_interval = clampf(step, 1.0 / 60.0, 0.1)
+	_stamp = stamp
+	_age = 0.0
 	# 固定步长依次取出每个实体的记录。
 	for offset: int in range(0, data.size(), Slot.SIZE):
 		# 局内编号使同类同时出现的多只僵尸仍能分别更新。
@@ -187,8 +204,11 @@ func display(data: PackedInt32Array, final_frame: bool) -> void:
 			view.global_position = target
 		_targets[id] = target
 		_update_view(_views[id], data, offset)
-		if final_frame:
+		if final_frame or _views[id].global_position.distance_to(target) > 100.0:
 			_views[id].global_position = target
+		elif data[offset + Slot.KIND] == Kind.Pea and prior.has(id) and step > 0.005:
+			_velocity[id] = (target - prior[id]) / step
+		_origins[id] = _views[id].global_position
 	# 遍历键副本，安全移除本帧消失的对象。
 	for id: int in _views.keys():
 		if not _targets.has(id):
@@ -199,10 +219,14 @@ func display(data: PackedInt32Array, final_frame: bool) -> void:
 
 ## 客机在相邻快照之间按 [param delta] 游戏秒平滑移动，不预测攻击、扣血或死亡。
 func interpolate(delta: float) -> void:
-	# 仅移动仍有目标的视觉实例，不执行角色逻辑。
-	for id: int in _targets:
+	_age += delta
+	var fraction := minf(1.0, _age / maxf(0.001, _interval)) # 等速走完本次快照之间的路径。
+	for id: int in _targets: # 只移动尚存在的展示节点。
 		if is_instance_valid(_views[id]):
-			_views[id].global_position = _views[id].global_position.lerp(_targets[id], minf(1.0, delta * 30.0))
+			var pos := _origins[id].lerp(_targets[id], fraction) # 不反复从当帧位置做指数追赶。
+			if _age > _interval and _velocity.has(id):
+				pos += _velocity[id] * minf(_age - _interval, 1.0 / 30.0)
+			_views[id].global_position = pos
 
 
 ## 按 [param kind] 和 [param type_id] 创建 [param lane] 对应的无战斗能力表现，未知类型返回 null。
@@ -359,3 +383,21 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	elif view is LawnMover and active and not view.is_moving:
 		view.is_moving = true
 		view.animation_player.play("LawnMower_normal")
+
+
+## 用 [param id] 隐藏战场上的进屋者，在单机房门遮罩内播放同一 [param type_id] 的行走演出。
+func enter_house(id: int, type_id: int) -> void:
+	if is_instance_valid(_field.intruder):
+		_field.intruder.hide()
+	elif _views.has(id):
+		_views[id].hide()
+	var walker := _create_view(Kind.Zombie, type_id, 0) # 使用禁用技能和碰撞的展示实例。
+	if walker == null:
+		return
+	walker.reparent(_field.panel_zombie_go_home, false)
+	# 必须与室内背景同层，沿用门框遮罩，不让战场行号的 z_index 穿过墙壁。
+	walker.z_index = 0
+	walker.process_mode = Node.PROCESS_MODE_ALWAYS
+	walker.position = _field.marker_2d_zombie_go_home.position
+	# 留出镜头转向房门的时间，在尖叫前走入门内。
+	walker.create_tween().tween_property(walker, "position:x", -8.0, 3.0).set_delay(1.0)

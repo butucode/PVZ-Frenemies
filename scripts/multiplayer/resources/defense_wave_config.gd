@@ -4,10 +4,10 @@ class_name DefenseWaveConfig
 
 ## 本波可成功投放的僵尸总数，至少为 1。
 @export_range(1, 1000, 1, "or_greater") var quota: int = 15
-## 本波开局选卡时可携带的不同兵种数上限。
+## 此组新增兵种的固定槽位数，允许空位。
 @export_range(1, 15) var card_slots: int = 3
-## 从本波可投放时起计算的游戏秒数；0 不限时，超时收回未用名额，已入场僵尸继续进攻。
-@export_range(0.0, 600.0, 1.0, "or_greater") var deployment_seconds: float = 0.0
+## 自动开放下一组的间隔（游戏秒），0 表示仅清场推进。解锁不清空未用名额。
+@export_range(0.0, 600.0, 1.0, "or_greater") var unlock_seconds: float = 0.0
 ## 按候选界面展示顺序排列，同一波中每种僵尸只能出现一次。
 @export var candidates: Array[ZombieDeploymentRule] = []
 
@@ -21,21 +21,21 @@ func get_rule(zombie_type: int) -> ZombieDeploymentRule:
 	return null
 
 
-## 返回本波配置错误；同时检查在卡槽数限制下是否至少存在一套能用完名额的阵容。
+## 返回本波配置错误；同时检查全部兵种能否用完名额。
 func validate() -> PackedStringArray:
 	# 错误由上层配置统一补充波次编号。
 	var errors := PackedStringArray()
 	if quota < 1:
 		errors.append("投放名额必须为正数。")
-	if card_slots < 1 or card_slots > 15 or card_slots > candidates.size():
-		errors.append("卡槽数必须在 1 至 15 之间，且不能超过候选兵种数。")
-	if not is_finite(deployment_seconds) or deployment_seconds < 0.0:
-		errors.append("投放时限必须为非负有限秒数。")
+	if card_slots < 1 or card_slots > 15:
+		errors.append("卡槽数必须在 1 至 15 之间。")
+	if not is_finite(unlock_seconds) or unlock_seconds < 0.0:
+		errors.append("解锁间隔必须为非负有限秒数。")
 
 	# 兵种编号只登记一次，重复条目不能增加投放能力。
 	var seen: Dictionary[int, bool] = {}
-	# 容量按降序选取前若干项，不改变资源中的卡池顺序。
-	var capacities: Array[int] = []
+	# 本波所有已开放兵种的理论总容量。
+	var available := 0
 	# 候选下标用于在编辑器中定位错误条目。
 	for index: int in range(candidates.size()):
 		# 当前兵种及其本波独立限制。
@@ -50,24 +50,16 @@ func validate() -> PackedStringArray:
 		if not is_finite(rule.cooldown_seconds) or rule.cooldown_seconds < 0.0 or rule.max_deployments < 0:
 			errors.append("僵尸编号 %d 的冷却或次数上限无效。" % rule.zombie_type)
 			continue
-		capacities.append(rule.capacity(quota))
-	if errors.is_empty():
-		capacities.sort()
-		capacities.reverse()
-		# 满槽且选择次数上限最高的兵种时，理论上能使用的总名额。
-		var available := 0
-		# 每个槽位最多携带一个不同兵种。
-		for slot: int in range(card_slots):
-			available += capacities[slot]
-		if available < quota:
-			errors.append("所有可选阵容的兵种次数上限之和都小于投放名额。")
+		available += rule.capacity(quota)
+	if available < quota:
+		errors.append("所有兵种的次数上限之和小于投放名额。")
 	return errors
 
 
-## 检查已通过引用身份校验的 [param deck] 能否作为本波卡组；成功返回空字符串。
+## 检查已通过引用身份校验的 [param deck] 包含此前已解锁的卡片时能否用完本波名额；成功返回空字符串。
 func validate_deck(deck: Array) -> String:
-	if deck.is_empty() or deck.size() > card_slots:
-		return "请选择 1 至 %d 种僵尸。" % card_slots
+	if deck.is_empty():
+		return "请至少选择一种基础僵尸。"
 	# 仅以本波已选择的不同兵种计算可用名额。
 	var selected: Dictionary[int, bool] = {}
 	# 投放次数不足的阵容会使不限时波次无法结束。

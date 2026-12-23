@@ -1,9 +1,14 @@
-## 联机前院复用单机草坪、行、角色及碰撞。跳过单机选卡、自动出怪、菜单和存档流程。
+## 联机前院复用单机草坪、行、角色及碰撞。选卡和菜单由联机层接管，不启动单机刷怪与存档。
 extends MainGameManager
 class_name LanFrontField
 
 ## 仅房主接收真实进屋检测，交给当前玩法判胜。
 signal house_breached
+
+## 最后一只敌人倒下的世界位置，极端情况下以草坪中央作为初始值。
+var last_fall := Vector2(400, 315)
+## 进屋者只用于终局镜头，不改变原僵尸的碰撞和计数归属。
+var intruder: Zombie000Base
 
 ## 入树前由战场设置，仅房主创建能参与碰撞和伤害结算的角色。
 var authoritative: bool = false
@@ -32,6 +37,8 @@ func _ready() -> void:
 	EventBus.subscribe("zombie_go_home", _on_breach)
 	suns.child_entered_tree.connect(_prepare_sun)
 	zombie_manager.init_manager()
+	for row: ZombieRow in zombie_manager.all_zombie_rows: # 同时捕获技能产生的小鬼。
+		row.child_entered_tree.connect(_watch_zombie)
 	game_item_manager.init_manager()
 
 
@@ -42,10 +49,23 @@ func begin() -> void:
 		day_suns_manager.start_day_sun()
 
 
+## 记录 [param unit] 的死亡回调，跟踪奖杯真实掉落位置。
+func _watch_zombie(unit: Node) -> void:
+	if unit is Zombie000Base and not unit.signal_character_death.is_connected(_remember_fall.bind(unit)):
+		unit.signal_character_death.connect(_remember_fall.bind(unit), CONNECT_ONE_SHOT)
+
+
+## 在 [param zombie] 离场前保存其脚下位置，不引用已经移除的角色。
+func _remember_fall(zombie: Zombie000Base) -> void:
+	if not zombie.is_hypno:
+		last_fall = zombie.global_position
+
+
 ## 仅允许场上仍存活的敌方 [param zombie] 触发进屋，避开单机失败演出及重开写档。
 func _on_breach(zombie: Zombie000Base) -> void:
 	if zombie_manager.is_game_running() and is_instance_valid(zombie) and not zombie.is_death \
 			and not zombie.is_hypno and zombie_manager.all_zombies_1d.has(zombie):
+		intruder = zombie
 		house_breached.emit()
 
 
