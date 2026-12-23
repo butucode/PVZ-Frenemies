@@ -1479,6 +1479,9 @@ centered = false
 [node name="HpStageChangeComponent" parent="." index="3"]
 body_change = Array[ExtResource("25_jrf5p")]([SubResource("Resource_c6ldt"), SubResource("Resource_pfdwe")])
 
+[node name="HpComponent" parent="." index="4"]
+max_hp = 500
+
 [node name="Anim_blink" type="Sprite2D" parent="CharredComponent/ZombieCharred/CharredCorrect" index="0" unique_id=333901240]
 centered = false
 
@@ -1535,6 +1538,7 @@ centered = false
 libraries/ = SubResource("AnimationLibrary_bab66")
 
 [node name="MoveComponent" parent="." index="7"]
+pc_uniform_speed_range = Vector2(0.89, 0.91)
 ori_speed = 80.0
 
 [node name="SwimBoxComponent" parent="." index="8" node_paths=PackedStringArray("special_splash_pos_node")]

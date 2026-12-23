@@ -1453,6 +1453,9 @@ libraries = {
 &"": SubResource("AnimationLibrary_bab66")
 }
 
+[node name="MoveComponent" parent="." index="7"]
+pc_uniform_speed_range = Vector2(0.2, 0.2)
+
 [node name="SwimBoxComponent" parent="." index="8"]
 script = ExtResource("39_ly73f")
 

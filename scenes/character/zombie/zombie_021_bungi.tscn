@@ -415,6 +415,9 @@ position = Vector2(42, 73)
 boundary_value_hp = Array[int]([0])
 body_change = Array[ExtResource("30_3wvdt")]([null])
 
+[node name="HpComponent" parent="." index="5"]
+max_hp = 450
+
 [node name="CharredComponent" parent="." index="6" unique_id=426505838]
 script = ExtResource("30_fblr2")
 

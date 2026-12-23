@@ -303,8 +303,10 @@ func _on_ice_decelerate_timer_timeout() -> void:
 ## [param time] 本次完全冰冻持续时间，单位为秒。
 ## [param new_time_ice_end_decelerate] 冰冻解除后继续减速的时长，单位为秒。
 func be_ice_freeze(time:float, new_time_ice_end_decelerate:float):
-	## 被冰冻掉20血
+	# 先结算20HP冰菇伤害；致死时不创建会暂停死亡演出的新冰冻状态。
 	hp_component.Hp_loss(20,BulletRegistry.AttackMode.Real, true, false)
+	if is_death:
+		return
 
 	self.time_ice_end_decelerate = new_time_ice_end_decelerate
 	update_speed_factor(0.0, E_Influence_Speed_Factor.IceFreezeSpeed)

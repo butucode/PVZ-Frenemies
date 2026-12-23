@@ -49,6 +49,6 @@ func be_blow_away():
 	tween.tween_callback(character_death_disappear)
 
 
-## 被冰冻控制
-func be_ice_freeze(time:float, new_time_ice_end_decelerate:float):
-	be_ice_decelerate(time + new_time_ice_end_decelerate)
+## 只有气球完好、尚在空中时免受冻结和冰菇伤害；落地后按普通状态结算。
+func is_ice_slow_only() -> bool:
+	return not is_pop

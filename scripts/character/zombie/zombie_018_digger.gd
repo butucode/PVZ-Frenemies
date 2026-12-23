@@ -72,4 +72,6 @@ func loss_iron_item():
 func dig_up_end():
 	attack_component.enable_component(ComponentNormBase.E_IsEnableFactor.DownGround)
 
-
+## 仅在掘地状态抵抗冰菇；回到地面后恢复普通控制。
+func is_ice_immune() -> bool:
+	return is_dig

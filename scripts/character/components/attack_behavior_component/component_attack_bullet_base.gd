@@ -23,6 +23,8 @@ var is_lane:=true
 @export var attack_cd:float = 1.5
 ## 每轮独立随机缩短的时间范围（秒）；原版射手、投手均为最多0.14秒。设为0可维持固定间隔。
 @export_range(0.0, 1.0, 0.01, "or_greater") var attack_cd_random_span:float = 0.14
+## 投篮车用独立固定周期，不随正数行动倍率变化；其他射手保持自身变速时钟。
+@export var attack_cd_follows_motion_speed: bool = true
 ## 攻击子弹类型
 @export var attack_bullet_type:BulletRegistry.BulletType = BulletRegistry.BulletType.Bullet001Pea
 ## 子弹生产位置
@@ -58,7 +60,7 @@ func _ready() -> void:
 
 ## SpeedTimer 保留当前进度并处理零速，调用方不再换算剩余时间或修改 paused。
 func owner_update_speed(speed_product:float):
-	bullet_attack_cd_timer.set_speed_scale(speed_product)
+	bullet_attack_cd_timer.set_speed_scale(speed_product if attack_cd_follows_motion_speed else (1.0 if speed_product > 0.0 else 0.0))
 
 ## 植物正常出战且组件未禁用时，攻击触发时钟无需等目标进入范围即可运行。
 ## 僵尸投手继续沿用既有索敌后计时规则，保持两类角色的平衡互不干扰。
@@ -72,6 +74,9 @@ func _start_clock() -> void:
 		return
 	# 正常出战植物以厘秒整数抽样初始相位；僵尸仍用原有0至三分之一周期。
 	var initial_delay: float = randi_range(0, maxi(roundi(attack_cd * 100.0), 0)) * 0.01 if _can_tick_without_target() else randf_range(0.0, attack_cd / 3.0)
+	# 投篮车的第一轮以索敌和投掷动画开始为准，不叠加植物随机相位。
+	if not attack_cd_follows_motion_speed:
+		initial_delay = 0.001
 	bullet_attack_cd_timer.start_scaled(maxf(initial_delay, 0.001))
 
 

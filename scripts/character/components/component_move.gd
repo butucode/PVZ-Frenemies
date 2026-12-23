@@ -44,8 +44,16 @@ enum E_LadderState{
 @export var move_mode:E_MoveMode = E_MoveMode.Ground
 ## 根据速度移动
 @export var ori_speed :float = 20
+## 原版匀速状态的速度参数范围（每游戏厘秒、以80原版像素/格计）；为零时沿用旧自定义速度。
+@export var pc_uniform_speed_range: Vector2 = Vector2.ZERO
+## 冰车依据横向格距逐渐从0.25降到0.1，不由非致死HP改变速度。
+@export var pc_zamboni_position_speed: bool = false
+## 出生后选定的原版匀速状态速度参数，不与随机行走动画速度重复相乘。
+var _pc_uniform_speed: float = 0.0
+## 当前速度（旧自定义场景的速度移动模式使用）。
 var curr_speed :float = 20
-var curr_speed_product :float
+## 所有角色状态的总速度倍率，默认未减速。
+var curr_speed_product :float = 1.0
 var curr_speed_move :float = 1
 
 ## 根据ground移动
@@ -81,6 +89,50 @@ signal signal_move_body_y(move_y_value:float)
 func _ready() -> void:
 	super()
 	curr_speed = ori_speed
+	if pc_uniform_speed_range.y > 0.0:
+		# 原版速度范围以0.01为一个离散单位；固定值不额外随机。
+		_pc_uniform_speed = randi_range(roundi(pc_uniform_speed_range.x * 100.0), roundi(pc_uniform_speed_range.y * 100.0)) * 0.01
+
+
+## [param speed] 已在原版资料中确认的新匀速状态速度（原版像素/厘秒）。
+func set_pc_uniform_speed(speed: float) -> void:
+	_pc_uniform_speed = speed
+
+
+## 将原版匀速状态折算为当前项目每游戏秒的位移。
+## 原版网格横距80px；从当前实际行首尾格中心计算比例而非直接套用屏幕坐标。
+## 减速后匀速移动是0.4倍，动画根位移类型维持原有速度规则。
+func _get_uniform_move_speed() -> float:
+	if _pc_uniform_speed <= 0.0 and not pc_zamboni_position_speed:
+		return curr_speed
+	# 原版与当前棋盘的横向比例；没有完整格子时保持80px原单位。
+	var grid_pitch: float = 80.0
+	# 首列中心；冰车位置曲线需要换算成原版相对于第一格中心40px的坐标。
+	var first_center: float = 40.0
+	if is_instance_valid(Global.main_game) and is_instance_valid(Global.main_game.plant_cell_manager):
+		# 当前行对应的实际棋盘格子。
+		var rows: Array = Global.main_game.plant_cell_manager.all_plant_cells
+		if owner_zombie.lane >= 0 and owner_zombie.lane < rows.size() and rows[owner_zombie.lane].size() > 1:
+			# 首尾列格中心用于避免将78px格体宽度误作包含缝隙的列距。
+			var cells: Array = rows[owner_zombie.lane]
+			var first_cell: PlantCell = cells[0]
+			var last_cell: PlantCell = cells[-1]
+			first_center = first_cell.global_position.x + first_cell.size.x / 2.0
+			grid_pitch = maxf((last_cell.global_position.x + last_cell.size.x / 2.0 - first_center) / (cells.size() - 1), 1.0)
+	# 取出生时抽到的独立匀速参数，而不使用步态动画的随机倍率。
+	var pc_speed: float = _pc_uniform_speed
+	if pc_zamboni_position_speed:
+		# 冰车按列中心对齐横坐标，精确车身资源锚点仍需正版逐帧确认。
+		var original_x: float = 40.0 + (owner_zombie.global_position.x - first_center) * 80.0 / grid_pitch
+		pc_speed = clampf(0.25 - maxf(700.0 - original_x, 0.0) * 0.0005, 0.1, 0.25)
+	# 初始随机步速与匀速分开；保留地图外加速、硬控及既有自定义小僵尸模式的双倍移速。
+	var step_random: float = owner_zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.InitRandomSpeed, 1.0)
+	var state_scale: float = curr_speed_product / maxf(step_random, 0.001) * curr_speed_move
+	if owner_zombie.is_mini_zombie:
+		state_scale *= 2.0
+	if owner_zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.IceDecelerateSpeed, 1.0) == 0.5:
+		state_scale *= 0.8
+	return pc_speed * 100.0 * grid_pitch / 80.0 * state_scale
 
 ## 根据角色速度修改移动速度
 func owner_update_speed(speed_product:float):
@@ -125,7 +177,7 @@ func _process(delta: float) -> void:
 					_walk()
 
 			E_MoveMode.Speed:
-				var move_x = delta * curr_speed * owner_zombie.direction_x_root
+				var move_x: float = delta * _get_uniform_move_speed() * owner_zombie.direction_x_root
 				owner_zombie.position.x -= move_x
 
 				move_y_correct(move_x)

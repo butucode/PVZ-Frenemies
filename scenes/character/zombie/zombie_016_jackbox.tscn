@@ -1107,6 +1107,9 @@ animation = &"Zombie_jackbox_idle"
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_21ici"]
 animation = &"Zombie_jackbox_pop"
+use_custom_timeline = true
+timeline_length = 2.2
+stretch_time_scale = true
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_7sxbx"]
 animation = &"Zombie_jackbox_walk"
@@ -1563,6 +1566,7 @@ region_enabled = true
 region_rect = Rect2(0, 39.3812, 32.3213, 29.6188)
 
 [node name="HpStageChangeComponent" parent="." index="3"]
+boundary_value_hp = Array[int]([332, 166])
 body_change = Array[ExtResource("20_akbx4")]([SubResource("Resource_rcrcw"), SubResource("Resource_k736f")])
 
 [node name="HpComponent" parent="." index="4"]

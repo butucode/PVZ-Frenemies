@@ -54,8 +54,10 @@ var curr_hp_stage:= 0
 var curr_hp_stage_armor1:= 0
 var curr_hp_stage_armor2:= 0
 
-## 死亡后每4帧掉一次血
-var num_frame := 0
+## 死亡后残余血量的厘秒累计；与物理帧率解耦。
+var _death_hp_elapsed: float = 0.0
+## 最近一次本体伤害超出剩余HP的部分；雪橇散队时用于将剩余伤害传给首名队员。
+var last_body_overflow: int = 0
 
 signal signal_hp_armor1_loss(curr_hp_armor1:int, curr_hp:int, is_no_drop:bool)
 signal signal_hp_armor2_loss(curr_hp_armor2:int, curr_hp:int, is_no_drop:bool)
@@ -74,10 +76,21 @@ func _ready() -> void:
 	self.curr_hp_armor2 = max_hp_armor2
 
 func _physics_process(delta: float) -> void:
-	if owner_character.is_death and curr_hp != 0:
-		num_frame = wrapi(num_frame + 1, 0, 4)
-		if num_frame == 0:
-			curr_hp -= max(int(delta * 50 * 4), 1)
+	if not owner_character.is_death or curr_hp <= 0:
+		return
+	_death_hp_elapsed += delta
+	while _death_hp_elapsed + 0.000001 >= 0.01 and curr_hp > 0:
+		_death_hp_elapsed = maxf(_death_hp_elapsed - 0.01, 0.0)
+		# PC原版每厘秒存在20%自损判定；低血量每次1点，高血量每次3点。
+		if randf() < 0.2:
+			curr_hp -= 3 if max_hp >= 500 else 1
+
+
+## 扣除本体血量，并在同步死亡信号发出前记录余伤。
+## [param amount] 本次实际分配到本体的伤害（HP）。
+func _damage_body(amount: int) -> void:
+	last_body_overflow = maxi(amount - curr_hp, 0)
+	curr_hp -= amount
 
 
 func get_all_hp():
@@ -91,6 +104,7 @@ func get_all_hp():
 ## [is_drop_2:bool] 是否有掉落额外条件
 ## return bool: 返回是否死亡
 func Hp_loss(attack_value:int, bullet_mode :BulletRegistry.AttackMode =BulletRegistry.AttackMode.Norm, is_drop_on_death=true, trigger_be_attack_SFX:=true, is_drop_2:=true):
+	last_body_overflow = 0
 	var ori_hp = get_all_hp()
 	## 掉血标志, 1:本体 2:一类防具 4:二类防具
 	var flag_loss:int = 0
@@ -120,7 +134,7 @@ func Hp_loss(attack_value:int, bullet_mode :BulletRegistry.AttackMode =BulletReg
 			# 血量>0
 			if curr_hp > 0 and attack_value > 0:
 				flag_loss |= 1
-				curr_hp -= attack_value
+				_damage_body(attack_value)
 
 
 		## 穿透子弹,爆炸
@@ -146,7 +160,7 @@ func Hp_loss(attack_value:int, bullet_mode :BulletRegistry.AttackMode =BulletReg
 			if curr_hp > 0 and attack_value > 0:
 
 				flag_loss |= 1
-				curr_hp -= attack_value
+				_damage_body(attack_value)
 
 		## 真实伤害子弹
 		BulletRegistry.AttackMode.Real:
@@ -164,7 +178,7 @@ func Hp_loss(attack_value:int, bullet_mode :BulletRegistry.AttackMode =BulletReg
 			if curr_hp > 0 and attack_value > 0:
 
 				flag_loss |= 1
-				curr_hp -= attack_value
+				_damage_body(attack_value)
 
 		## 保龄球子弹
 		BulletRegistry.AttackMode.BowlingFront:

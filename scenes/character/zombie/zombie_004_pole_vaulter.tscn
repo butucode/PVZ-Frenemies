@@ -1426,6 +1426,9 @@ centered = false
 [node name="HpStageChangeComponent" parent="." index="3"]
 body_change = Array[ExtResource("42_fum2y")]([SubResource("Resource_yeamf"), SubResource("Resource_1f17u")])
 
+[node name="HpComponent" parent="." index="4"]
+max_hp = 500
+
 [node name="CharredCorrect" parent="CharredComponent/ZombieCharred" index="0"]
 position = Vector2(-43, -119)
 

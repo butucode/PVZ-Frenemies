@@ -6,21 +6,17 @@ var is_can_ladder:=true
 ## 发射搭梯子信号
 signal signal_ladder(plant:Plant000Base)
 
-func _physics_process(delta: float) -> void:
-	if is_enabling and is_attack_res:
-		frame_counter = wrapi(frame_counter + 1, 0, 8)
-		if not is_instance_valid(detect_component.enemy_can_be_attacked):
+## 共享普通僵尸的啃食时钟；持梯时只在有效植物上转入搭梯动画。
+## [param target] 当前啃食目标。
+func _bite_once(target: Character000Base) -> void:
+	if is_can_ladder:
+		# 目标格可能含南瓜壳或高坚果，沿用已有搭梯判定。
+		var plant_ladder: Plant000Base = get_plant_can_ladder(target)
+		if is_instance_valid(plant_ladder):
+			is_can_ladder = false
+			signal_ladder.emit(plant_ladder)
 			return
-		if frame_counter==0 and is_instance_valid(detect_component.enemy_can_be_attacked):
-			## 如果可以搭梯子
-			if is_can_ladder:
-				## 如果有可以被搭梯子的植物
-				var plant_ladder = get_plant_can_ladder(detect_component.enemy_can_be_attacked)
-				if is_instance_valid(plant_ladder):
-					is_can_ladder = false
-					signal_ladder.emit(plant_ladder)
-					return
-			detect_component.enemy_can_be_attacked.be_zombie_eat(int(curr_attack_value_per_min * delta * 8), owner)
+	super._bite_once(target)
 
 
 ## 判断是否可以给敌人挂梯子

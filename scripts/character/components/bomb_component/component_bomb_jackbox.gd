@@ -10,7 +10,7 @@ class_name BombComponentJackbox
 ## 早爆小丑概率
 @export_range(0, 100, 1) var probability_early_bomb :int = 5
 ## 早爆小丑时间范围
-@export var early_time_range:Vector2 = Vector2(4.4, 7.45)
+@export var early_time_range:Vector2 = Vector2(4.4, 7.54)
 ## 晚爆小丑时间范围
 @export var late_time_range:Vector2 = Vector2(13.22, 22.68)
 ## 小丑出生后爆炸时间
@@ -34,9 +34,10 @@ func _ready() -> void:
 			wait_time_bomb = randf_range(late_time_range.x, late_time_range.y)
 		jack_bomb_timer.start_scaled(wait_time_bomb)
 
-## 角色变速不重新抽取爆炸时间，冻结后从原有进度继续。
+## [param speed_product] 合成行动倍率。原版开盒时钟在冻结/停滞时暂停，
+## 减速和出生步速不改变剩余游戏时间，也不重新抽取爆炸时刻。
 func owner_update_speed(speed_product:float):
-	jack_bomb_timer.set_speed_scale(speed_product)
+	jack_bomb_timer.set_speed_scale(1.0 if speed_product > 0.0 else 0.0)
 
 ## 爆炸时间到,发射触发爆炸信号
 func _on_jack_bomb_timer_timeout() -> void:

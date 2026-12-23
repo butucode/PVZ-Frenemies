@@ -46,14 +46,13 @@ func _process(_delta: float) -> void:
 ## 血量状态变化时zamboni的特殊变化
 ## 共4个变化阶段
 ## 0:无变化
-## 1:损毁烟雾\速度减半
+## 1:损毁烟雾；非致死血量不另行改变冰车速度
 ## 2:停止移动\车身抖动
 ## 3:爆炸死亡
 func hp_stage_zamboni_change(curr_hp_stage:int):
 	match curr_hp_stage:
 		1:
 			smoke.emitting = true
-			update_speed_factor(0.5, E_Influence_Speed_Factor.ZamboniHp)
 		2:
 			update_speed_factor(0, E_Influence_Speed_Factor.ZamboniHp)
 			## 停止移动,抖动
@@ -75,3 +74,12 @@ func be_caltrop():
 	is_caltrop = true
 	character_death_not_disappear()
 	move_component.update_move_factor(true, MoveComponent.E_MoveFactor.IsAnimGap)
+
+## 冰车不受冰减速、寒冰菇冻结或黄油定身（直接子弹伤害仍有效）。
+func is_ice_immune() -> bool:
+	return true
+
+
+## 冰车抵抗黄油定身；雪橇散架后的普通队员使用独立普通场景。
+func is_butter_immune() -> bool:
+	return true

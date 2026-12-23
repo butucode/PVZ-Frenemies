@@ -9,7 +9,7 @@ class_name Zombie019Pogo
 @onready var body_correct: Node2D = $Body/BodyCorrect
 
 var tween_pogo:Tween
-@export var time_pogo_once_default:float = 0.7
+@export var time_pogo_once_default:float = 0.8
 ## 一次弹跳需要的时间
 var time_pogo_once:float = time_pogo_once_default
 ## 上下弹跳的值
@@ -108,3 +108,12 @@ func _on_update_speed(speed_factor_product:float):
 ## 跳跃被强行停止,高坚果调用
 func jump_be_stop(_plant:Plant000Base):
 	is_jump_stop = true
+
+## 持杆弹跳状态只受冰减速，不因寒冰菇冻结或扣血。
+func is_ice_slow_only() -> bool:
+	return is_pogo
+
+
+## 失去弹跳杆前不受黄油定身，失去后恢复普通状态。
+func is_butter_immune() -> bool:
+	return is_pogo

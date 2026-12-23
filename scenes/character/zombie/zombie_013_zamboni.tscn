@@ -1673,6 +1673,7 @@ script = ExtResource("46_5rl58")
 can_attack_plant_status = 13
 
 [node name="MoveComponent" parent="." index="8"]
+pc_zamboni_position_speed = true
 move_mode = 1
 
 [node name="CollisionShape2D" parent="HurtBoxComponent/HurtBoxDetection" index="0"]

@@ -9,8 +9,7 @@ func ready_norm_signal_connect():
 	super()
 	hp_component = hp_component as HpComponentZombie
 	hp_component.signal_armor2_death.connect(drop_paper)
-	## 连接修改每分钟攻击值
-	hp_component.signal_armor2_death.connect(attack_component.update_attack_value.bind(2, attack_component.E_AttackValueFactor.Speed))
+	# 原版破报加快步态但不增加每秒啃食伤害，勿覆盖冰冻速度槽。
 
 ## 报纸掉落
 func drop_paper():

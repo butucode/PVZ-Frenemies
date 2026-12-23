@@ -2426,6 +2426,7 @@ centered = false
 libraries/ = SubResource("AnimationLibrary_mjmg8")
 
 [node name="MoveComponent" parent="." index="7" unique_id=1713986679]
+pc_uniform_speed_range = Vector2(0.66, 0.68)
 move_mode = 1
 ori_speed = 40.0
 

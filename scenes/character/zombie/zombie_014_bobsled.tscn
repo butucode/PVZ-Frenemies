@@ -9998,6 +9998,9 @@ script = ExtResource("24_lm26a")
 boundary_value_hp = Array[int]([200, 100, 0])
 body_change = Array[ExtResource("25_yqynq")]([SubResource("Resource_rehmt"), SubResource("Resource_0upo2"), SubResource("Resource_227y1")])
 
+[node name="HpComponent" parent="." index="8"]
+max_hp = 300
+
 [node name="CharredComponent" parent="." index="9"]
 script = ExtResource("30_mbxdl")
 
@@ -10254,6 +10257,7 @@ libraries = {
 }
 
 [node name="MoveComponent" parent="." index="11"]
+pc_uniform_speed_range = Vector2(0.6, 0.6)
 ori_speed = 30.0
 
 [node name="CollisionShape2D" parent="HurtBoxComponent/HurtBoxDetection" index="0"]
@@ -10270,8 +10274,3 @@ shape = SubResource("CapsuleShape2D_mbxdl")
 position = Vector2(40, -50)
 rotation = 1.5707964
 shape = SubResource("CapsuleShape2D_mbxdl")
-
-[node name="JudgeIsInIceRoadTimer" type="Timer" parent="." index="15"]
-wait_time = 0.3
-
-[connection signal="timeout" from="JudgeIsInIceRoadTimer" to="." method="judge_is_in_ice_road"]

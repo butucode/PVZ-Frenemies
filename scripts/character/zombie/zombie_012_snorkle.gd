@@ -44,6 +44,8 @@ func up_to_attack_start():
 
 ## 攻击完植物后潜入水里
 func down_to_pool():
+	# 原版首次下潜0.2、啃食后再次下潜0.3；这里只修改匀速阶段。
+	move_component.set_pc_uniform_speed(0.3)
 	curr_be_attack_status = E_BeAttackStatusZombie.IsDownPool
 	move_component.update_move_factor(false, MoveComponent.E_MoveFactor.IsAnimGap)
 

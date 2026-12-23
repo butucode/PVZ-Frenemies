@@ -1952,8 +1952,9 @@ libraries = {
 [node name="AttackComponent" parent="." index="6" node_paths=PackedStringArray("markers_2d_bullet")]
 script = ExtResource("60_5b35i")
 attack_para = &"parameters/StateMachine/BlendTree/OneShot/request"
-attack_cd = 4.0
+attack_cd = 3.0
 attack_cd_random_span = 0.0
+attack_cd_follows_motion_speed = false
 attack_bullet_type = 13
 markers_2d_bullet = [NodePath("../Body/BodyCorrect/Marker2D")]
 attack_sfx = &"basketball"
@@ -1969,6 +1970,7 @@ position = Vector2(-400, 0)
 shape = SubResource("RectangleShape2D_tkibg")
 
 [node name="MoveComponent" parent="." index="7"]
+pc_uniform_speed_range = Vector2(0.23, 0.37)
 move_mode = 1
 
 [node name="CollisionShape2D" parent="HurtBoxComponent/HurtBoxDetection" index="0"]

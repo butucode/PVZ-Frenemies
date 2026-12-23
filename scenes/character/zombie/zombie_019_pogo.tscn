@@ -1145,6 +1145,9 @@ animation = &"Zombie_pogo_pogo"
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_q2qu5"]
 animation = &"Zombie_pogo_pogo"
+use_custom_timeline = true
+timeline_length = 0.96
+stretch_time_scale = true
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_u56i1"]
 animation = &"Zombie_pogo_walk"
@@ -1228,8 +1231,9 @@ size = Vector2(1, 5)
 
 [node name="Zombie019Pogo" node_paths=PackedStringArray("iron_node") instance=ExtResource("1_8oflg")]
 script = ExtResource("2_7w2na")
+random_speed_range = Vector2(1, 1)
 eat_brain_glo_pos_x_in_zombie_mode = 50.0
-time_pogo_once_default = 0.7
+time_pogo_once_default = 0.8
 pogo_y_defalut = 30.0
 is_pogo = true
 zombie_type = 19
@@ -1575,6 +1579,7 @@ libraries = {
 }
 
 [node name="MoveComponent" parent="." index="7"]
+pc_uniform_speed_range = Vector2(0.45, 0.45)
 move_mode = 1
 ori_speed = 30.0
 

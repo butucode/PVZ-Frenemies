@@ -1463,6 +1463,7 @@ libraries = {
 }
 
 [node name="MoveComponent" parent="." index="7"]
+pc_uniform_speed_range = Vector2(0.23, 0.37)
 move_mode = 1
 
 [node name="AnimationPlayer" type="AnimationPlayer" parent="." index="11"]

@@ -526,11 +526,65 @@ func jump_be_stop(_plant:Plant000Base):
 	pass
 
 
+#region 僵尸特殊控制
+## 是否抵抗寒冰菇。装甲车型及地下矿工重写，冰豌豆的直接伤害仍正常结算。
+func is_ice_immune() -> bool:
+	return false
+
+
+## 是否仅受到寒冰菇减速而不承受伤害、完全冻结；持杆、飞行等状态重写此方法。
+func is_ice_slow_only() -> bool:
+	return false
+
+
+## 是否抵抗黄油定身；受击子弹的伤害已在定身入口之前结算。
+func is_butter_immune() -> bool:
+	return false
+
+
+## 对普通僵尸应用减速；冰车等特殊角色通过状态方法拒绝速度修改。
+## [param time] 冰减速的持续游戏秒数。
+func be_ice_decelerate(time: float) -> void:
+	if not is_death and not is_ice_immune():
+		super.be_ice_decelerate(time)
+
+
+## 应用冰菇控制，区分完全免疫、仅减速和正常受冻；保留剩余较长的控制时长。
+## [param time] 本次完全冻结秒数；[param new_time_ice_end_decelerate] 解冻后继续减速秒数。
+func be_ice_freeze(time: float, new_time_ice_end_decelerate: float) -> void:
+	if is_death or is_ice_immune():
+		return
+	if is_ice_slow_only():
+		be_ice_decelerate(time + new_time_ice_end_decelerate)
+		return
+	# 再次冰冻仍造成20HP，覆盖冻结时间但不能缩短上一次剩余冻结。
+	var freeze_timer: Timer = all_timer[E_TimerType.IceFreeze]
+	# 实际冻结剩余量取旧剩余与此次申请的大者。
+	var freeze_seconds: float = maxf(time, freeze_timer.time_left if is_instance_valid(freeze_timer) else 0.0)
+	# 完整控制从这次命中开始计，但亦不缩短旧冻结及后续减速的总剩余量。
+	var duration: float = time + new_time_ice_end_decelerate
+	if is_instance_valid(freeze_timer) and not freeze_timer.is_stopped():
+		duration = maxf(duration, freeze_timer.time_left + time_ice_end_decelerate)
+	# 若之前的独立冰豌豆减速更久，保留它原本的到期时间。
+	var slow_timer: Timer = all_timer[E_TimerType.IceDecelerate]
+	if is_instance_valid(slow_timer):
+		duration = maxf(duration, slow_timer.time_left)
+	super.be_ice_freeze(freeze_seconds, maxf(duration - freeze_seconds, 0.0))
+
+
+## 已处于完全冰冻时，独立冰豌豆的减速期满不应解除冰冻染色。
+func _on_ice_decelerate_timer_timeout() -> void:
+	super._on_ice_decelerate_timer_timeout()
+	if influence_speed_factors.get(E_Influence_Speed_Factor.IceFreezeSpeed, 1.0) == 0.0 and not is_death:
+		body.set_other_color(BodyCharacter.E_ChangeColors.IceColor, Color(0.5, 1, 1))
+#endregion
+
+
 #region 黄油
 ## 黄油糊脸
 ##[butter_time:float]:黄油糊脸时间
 func be_butter(butter_time:float=4):
-	if not is_death:
+	if not is_death and not is_butter_immune():
 		## 黄油节点
 		if not is_instance_valid(butter_splat):
 			butter_splat = SceneRegistry.BUTTER_SPLAT.instantiate()
