@@ -540,8 +540,17 @@ func _draw() -> void:
 			var box := Rect2(at, Vector2(92, 26)) # 小型冷却提示。
 			draw_rect(box, Color("#442515dd"))
 			_label(box, "%.1f 秒" % cd, 15, GOLD)
-	if _state.phase in [LanDefenseRules.Phase.Preparing, LanDefenseRules.Phase.Resting]:
-		_label(Rect2(803, 10, 154, 32), ("布防 %d 秒" if _state.phase == LanDefenseRules.Phase.Preparing else "休整 %d 秒") % ceili(_state.seconds), 18, INK)
+	if _state.phase == LanDefenseRules.Phase.Preparing:
+		# 开局在铲子与菜单之间的空位突出显示剩余时间，不遮住草坪与种子栏。
+		var countdown := Rect2(809, 6, 146, 65) # 原有顶部提示区域，扩大读数高度。
+		var seconds := maxi(0, ceili(_state.seconds)) # 主机权威剩余游戏秒，倍速与暂停沿用现有规则。
+		var accent := Color("#ff7770") if seconds <= 5 else GOLD # 最后五秒使用红色提醒。
+		draw_rect(countdown, Color("#442515ee"))
+		draw_rect(countdown, Color("#d4ad70"), false, 2.0)
+		_label(Rect2(countdown.position + Vector2(0, 2), Vector2(countdown.size.x, 21)), "布防倒计时" if _plants else "进攻倒计时", 16, GOLD)
+		_label(Rect2(countdown.position + Vector2(0, 24), Vector2(countdown.size.x, 39)), "%d 秒" % seconds, 32, accent)
+	elif _state.phase == LanDefenseRules.Phase.Resting:
+		_label(Rect2(803, 10, 154, 32), "休整 %d 秒" % ceili(_state.seconds), 18, INK)
 	if _stalled or Time.get_ticks_msec() < _notice_end:
 		draw_rect(Rect2(337, 108, 392, 35), Color("#442515ee"))
 		_label(Rect2(337, 108, 392, 35), "连接不稳定，等待房主同步…" if _stalled else _notice, 18, GOLD)

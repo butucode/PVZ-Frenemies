@@ -53,8 +53,16 @@ var _imitater_entry: CardImitater
 var _imitater_modal: Control
 ## 原版模仿目标卡，键为规则编码的模仿身份，普通植物和其模仿卡不会相互覆盖。
 var _imitater_cards: Dictionary[int, Card] = {}
-## 用现有战斗文字样式显示鼠标悬停的候选用途限制。
+## 原版式淡黄色浮层宽度，单位为逻辑像素；每张卡仅复用一个浮层。
+const HINT_WIDTH := 282.0
+## 悬停时覆盖在卡片下方且不接管鼠标的说明面板。
+var _hint_panel: Panel
+## 图鉴角色名称。
+var _hint_title: Label
+## 地图禁选、不推荐或特殊部署限制的红色提示。
 var _hint_label: Label
+## 图鉴中的简短能力描述，不读取角色背景故事。
+var _hint_description: Label
 ## 最新鼠标位置，单位为选卡面板逻辑像素；滚动后也据此刷新提示。
 var _hovered := Vector2(-1, -1)
 
@@ -261,24 +269,130 @@ func _update_imitater_entry() -> void:
 	_imitater_entry.imitater_card_be_choosed_cancal()
 
 
-## 将悬停原因放在现有右侧选卡提示区，沿用原版字体和浅黄描边文案。
+## 复刻原版悬停提示的淡黄纸底、黑边与红色限制文字，中文沿用本项目原有字体。
 func _setup_hint() -> void:
-	_hint_label = Label.new()
-	_hint_label.position = Vector2(726, 413)
-	_hint_label.size = Vector2(314, 90)
-	_hint_label.mouse_filter = MOUSE_FILTER_IGNORE
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_hint_label.add_theme_font_override("font", FONT)
-	_hint_label.add_theme_font_size_override("font_size", 17)
-	_hint_label.add_theme_color_override("font_color", Color("#ffdf91"))
-	_hint_label.add_theme_color_override("font_outline_color", Color("#3f2111"))
-	_hint_label.add_theme_constant_override("outline_size", 5)
-	_hint_label.z_index = 101 # 模仿弹层右侧同样可读，不拦截鼠标。
-	add_child(_hint_label)
+	_hint_panel = Panel.new()
+	_hint_panel.mouse_filter = MOUSE_FILTER_IGNORE
+	_hint_panel.z_index = 101 # 高于模仿者弹层，但不拦截候选点击。
+	var style := StyleBoxFlat.new() # 原版提示的纯色背景和细黑边框。
+	style.bg_color = Color("#ffffc8")
+	style.border_color = Color.BLACK
+	style.set_border_width_all(1)
+	_hint_panel.add_theme_stylebox_override("panel", style)
+	add_child(_hint_panel)
+	_hint_title = _make_hint_label(20, Color.BLACK)
+	_hint_label = _make_hint_label(17, Color("#cf1010"))
+	_hint_description = _make_hint_label(16, Color.BLACK)
+	_hint_panel.hide()
 	if is_instance_valid(_scroll):
 		_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float) -> void: _update_hint.call_deferred())
+	get_viewport().mouse_exited.connect(_clear_hint)
 
+
+## 创建以 [param pixels] 字号、[param color] 显示的居中文字行，不继承大厅的描边或阴影。
+func _make_hint_label(pixels: int, color: Color) -> Label:
+	var label := Label.new() # 标题、限制和描述使用相同的布局规则。
+	label.mouse_filter = MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", FONT)
+	label.add_theme_font_size_override("font_size", pixels)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_constant_override("outline_size", 0)
+	label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
+	_hint_panel.add_child(label)
+	return label
+
+
+## 将 [param value] 按指定 [param pixels] 字号和 [param width] 排版成可读的短行，适用于中英文。
+func _wrap_hint(value: String, pixels: int, width: float) -> String:
+	var lines := PackedStringArray() # 保留原有换行，按实际字宽分行。
+	var line := "" # 正在构建的当前行。
+	for character: String in value: # 中文无空格，按字符测量避免横向溢出。
+		if character == "\n":
+			lines.append(line)
+			line = ""
+		elif not line.is_empty() and FONT.get_string_size(line + character, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
+			# 行首禁则：标点随上一个字符换行，避免句号等独占一行。
+			if "，。！？；：、）》】…".contains(character) and line.length() > 1:
+				lines.append(line.left(line.length() - 1))
+				line = line.right(1) + character
+			else:
+				lines.append(line)
+				line = character
+		else:
+			line += character
+	if not line.is_empty():
+		lines.append(line)
+	return "\n".join(lines)
+
+
+## 返回 [param key] 对应的图鉴名称和简短描述；额外玩法卡没有原图鉴条目时使用本模式的实际能力。
+func _hint_content(key: int) -> Dictionary:
+	var id := LanDefenseRules.plant_id(key) if plants else key # 模仿卡使用目标的资料。
+	var section := "Plant" if plants else "Zombie" # 复用图鉴已加载的 JSON。
+	var registry_key: String = Global.character_registry.get_plant_info(id, CharacterRegistry.PlantInfoAttribute.PlantName) if plants else Global.character_registry.get_zombie_info(id, CharacterRegistry.ZombieInfoAttribute.ZombieName)
+	var entry: Dictionary = Global.global_read_data.data_almanac.get(section, {}).get(registry_key, {}) # 未编写的额外角色使用下面的补充资料。
+	var title: String = entry.get("名字", registry_key)
+	var description: String = entry.get("描述", "")
+	if plants:
+		match id:
+			49:
+				title = "反向双发射手"
+				description = "向后方连续发射两颗豌豆，攻击身后的僵尸。"
+			1001:
+				title = "保龄球坚果"
+				description = "向右滚动并碰撞僵尸，命中后可向相邻行反弹。"
+			1002:
+				title = "爆炸保龄球坚果"
+				description = "滚动命中僵尸后爆炸，伤害附近的敌人。"
+			1003:
+				title = "巨型保龄球坚果"
+				description = "沿一行滚动，碾过路径上的僵尸。"
+		if LanDefenseRules.is_imitater_key(key):
+			title = "模仿者 · " + title
+	elif id == 13:
+		title = "冰车僵尸（雪橇车僵尸）"
+		description = "碾压植物，并在草坪上制造冰道。"
+	return {"title": title, "description": description}
+
+
+## 把 [param label] 的 [param value] 放在面板距顶端 [param top] 像素处，返回下一行起点。
+func _layout_hint_line(label: Label, value: String, top: float) -> float:
+	var pixels := label.get_theme_font_size("font_size") # 使用真实标签度量决定换行与行高。
+	label.text = _wrap_hint(value, pixels, HINT_WIDTH - 16.0)
+	label.visible = not value.is_empty()
+	if not label.visible:
+		return top
+	var height := label.get_minimum_size().y # 已显式换行，最小高度包含所有文本行。
+	label.position = Vector2(8, top)
+	label.size = Vector2(HINT_WIDTH - 16.0, height)
+	return top + height + 3.0
+
+
+## 在 [param area] 下方显示角色 [param key] 的信息；接近下缘时翻到上方，始终保持在视口内。
+func _show_card_hint(key: int, area: Rect2) -> void:
+	var content := _hint_content(key) # 只展示简短资料，避免图鉴大段数值干扰选卡。
+	var top := _layout_hint_line(_hint_title, content.title, 5.0) # 先显示名称。
+	top = _layout_hint_line(_hint_label, _warning(key), top)
+	top = _layout_hint_line(_hint_description, content.description, top)
+	_hint_panel.size = Vector2(HINT_WIDTH, top + 3.0)
+	var bounds := Rect2(Vector2.ZERO, size) # 逻辑选卡画布，与鼠标命中坐标一致。
+	var x := clampf(area.get_center().x - HINT_WIDTH * 0.5, bounds.position.x + 2.0, bounds.end.x - HINT_WIDTH - 2.0) # 靠边时限制横坐标。
+	var y := area.end.y + 2.0 # 原版提示紧贴卡片下方。
+	if y + _hint_panel.size.y > bounds.end.y - 2.0:
+		y = maxf(bounds.position.y + 2.0, area.position.y - _hint_panel.size.y - 2.0)
+	_hint_panel.position = Vector2(x, y)
+	_hint_panel.show()
+
+
+## 鼠标离开卡片或窗口后清空全部提示，不影响选择状态。
+func _clear_hint() -> void:
+	if not is_instance_valid(_hint_panel):
+		return
+	_hint_title.text = ""
+	_hint_label.text = ""
+	_hint_description.text = ""
+	_hint_panel.hide()
 
 ## 获取 [param key] 的当前玩法限制说明。
 func _warning(key: int) -> String:
@@ -316,22 +430,31 @@ func _refresh_plant_warnings() -> void:
 	_update_hint()
 
 
-## 按最新悬停坐标查找可见的候选及其玩法说明，不受隐藏或视口外卡片影响。
+## 按最新悬停坐标显示可见候选或已选卡片的图鉴资料及条件，不响应隐藏或视口外卡片。
 func _update_hint() -> void:
-	if not is_instance_valid(_hint_label):
+	if not is_instance_valid(_hint_panel):
 		return
-	_hint_label.text = ""
 	if is_instance_valid(_imitater_modal) and _imitater_modal.visible:
-		for key: int in _imitater_cards: # 模仿弹层打开时只显示模仿目标的原因。
-			if _source_area(key).has_point(_hovered):
-				_hint_label.text = _warning(key)
+		for key: int in _imitater_cards: # 模仿弹层打开时只响应其中的候选。
+			var area := _source_area(key) # 模仿目标的实际矩形。
+			if area.has_point(_hovered):
+				_show_card_hint(key, area)
 				return
-	elif _candidate_viewport().has_point(_hovered):
-		for index: int in range(_pool.size()): # 只响应实际可见区域中的候选。
-			if _area(index).has_point(_hovered):
-				_hint_label.text = _warning(_pool[index])
+	else:
+		for index: int in range(_bank.cards.size()): # 已选卡片也允许查看名称与能力。
+			var card := _bank.cards[index] # 空槽不显示提示。
+			var area := _bank.slot(index) # 固定已选卡槽位置。
+			if card != null and area.has_point(_hovered):
+				_show_card_hint(LanDefenseRules.card_key(card.card_reference), area)
 				return
-
+		var viewport := _candidate_viewport() # 候选可见区域，排除滚动条。
+		if viewport.has_point(_hovered):
+			for index: int in range(_pool.size()): # 只响应实际可见区域中的候选。
+				var area := _area(index).intersection(viewport) # 裁切后的真实卡片区域。
+				if area.has_point(_hovered):
+					_show_card_hint(_pool[index], area)
+					return
+	_clear_hint()
 
 ## 使用 [param reason] 显示主机或本地校验结果；空字符串表示成功锁定。
 func respond(reason: String) -> void:
@@ -466,6 +589,7 @@ func _refresh() -> void:
 				_bank.cards[index] = _moving[id]
 	_update_imitater_entry()
 	_refresh_plant_warnings()
+	_update_hint()
 	queue_redraw()
 
 

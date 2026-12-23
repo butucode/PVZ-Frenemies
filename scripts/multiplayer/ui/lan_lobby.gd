@@ -224,7 +224,7 @@ func _show_role_reveal(plants: bool) -> void:
 	card.modulate.a = 0.0
 	_role_tween = create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	_role_tween.tween_property(card, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_role_tween.tween_interval(1.30)
+	_role_tween.tween_interval(2.80) # 完整展示延长 1.5 实秒，不改变淡入淡出或房间状态。
 	_role_tween.tween_property(veil, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_role_tween.finished.connect(_clear_role_reveal)
 

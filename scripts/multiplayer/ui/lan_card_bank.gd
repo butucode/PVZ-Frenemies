@@ -178,7 +178,7 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 		var strip := ColorRect.new() # 复用原费用区，避免误认为僵尸消耗阳光。
 		strip.position = Vector2(3, 53)
 		strip.size = Vector2(44, 15)
-		strip.color = Color("#fffce1")
+		strip.color = Color("#f3f1e5") # 取自原版 SeedPacket_Larger.png 的价格栏实色。
 		card.add_child(strip)
 		var count := Label.new() # 按兵种标出可用名额。
 		count.name = "Stock"
