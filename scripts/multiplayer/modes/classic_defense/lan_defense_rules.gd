@@ -347,8 +347,6 @@ func _deploy(id: CharacterRegistry.ZombieType, lane: int) -> String:
 		return "僵尸正在冷却"
 	if not _field.deploy(id, lane):
 		return "该行无法投放"
-	# 只在房主确认生成成功后播放原有僵尸出土音效，由联机音效索引可靠转发给客机。
-	SoundManager.play_other_SFX(&"dirt_rise")
 	quota -= 1
 	used[wave] += 1
 	deployed[id] = count + 1

@@ -196,7 +196,7 @@ func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 				# 碾压肢体声随两端的原版动作各自触发，无需再次转发。
 				if clip != null and clip != SoundManager.SFXCharacterMap[&"limbs_pop"] and not _sounds.has(clip):
 					_sounds.append(clip)
-	for option: StringName in [&"plant2", &"lawnmower", &"dirt_rise"]: # 铲除、小推车与僵尸投放音效；植物种植由两端原版泥土粒子播放。
+	for option: StringName in [&"plant2", &"lawnmower", &"plant1"]: # 铲除、小推车及成功投放音效；种植声仅由本地原版粒子播放。
 		_sounds.append(SoundManager.SFXOtherMap[option])
 	if _room.is_host:
 		SoundManager.sfx_played.connect(_remember_sound)
@@ -416,6 +416,10 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 		LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy:
 			reason = _rules.play_card(sender, action == LanBattleHUD.Action.Plant, id, target, wave)
 	if reason.is_empty():
+		if action == LanBattleHUD.Action.Deploy:
+			# 植物的种植特效已在双方各播一次；只为房主确认成功的僵尸投放显式转发同一音效。
+			SoundManager.play_sfx_with_pool(SoundManager.SFXOtherMap[&"plant1"], true)
+			_pending_sounds.append(_sounds.find(SoundManager.SFXOtherMap[&"plant1"]))
 		_publish(true)
 	elif sender == LanRoom.HOST_ID:
 		_hud.tell(reason)
@@ -424,9 +428,9 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 
 
 
-## 只记录房主在战斗中的 [param stream]，命中、发射、啃食等均由单机组件实际触发。
+## 记录房主战斗中的 [param stream]；植物种植由客机泥土粒子独立播放，僵尸投放在确认入口单独登记。
 func _remember_sound(stream: AudioStream) -> void:
-	if _running and _pause_id == 0:
+	if _running and _pause_id == 0 and stream != SoundManager.SFXOtherMap[&"plant1"]:
 		var index := _sounds.find(stream) # UI 点击等非角色音效不在表内。
 		if index >= 0:
 			_pending_sounds.append(index)
@@ -438,7 +442,8 @@ func _hear(number: int, sounds: PackedInt32Array) -> void:
 	if number == _room.match_number and not _ended:
 		for index: int in sounds: # 无需在客机再次发起攻击或伤害判定。
 			if index >= 0 and index < _sounds.size():
-				SoundManager.play_sfx_with_pool(_sounds[index])
+				var clip := _sounds[index] # plant1 在可靠音效通道中只代表已成功的僵尸投放。
+				SoundManager.play_sfx_with_pool(clip, clip == SoundManager.SFXOtherMap[&"plant1"])
 
 
 ## [param number] 局的植物方收到拾取确认，从 [param point] 播放 [param value] 面值的阳光飞行动画。

@@ -32,10 +32,10 @@ resource_name = "第1波"
 script = ExtResource("wave")
 quota = 15
 card_slots = 3
-unlock_seconds = 120.0
+unlock_seconds = 180.0
 cooldown_start_multiplier = 9.0
 cooldown_end_multiplier = 7.0
-cooldown_ramp_seconds = 120.0
+cooldown_ramp_seconds = 180.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_1_Norm"), SubResource("Rule_1_Cone"), SubResource("Rule_1_Paper")])
 
 [sub_resource type="Resource" id="Rule_2_Norm"]
@@ -88,10 +88,10 @@ resource_name = "第2波"
 script = ExtResource("wave")
 quota = 25
 card_slots = 3
-unlock_seconds = 150.0
+unlock_seconds = 210.0
 cooldown_start_multiplier = 3.0
 cooldown_end_multiplier = 1.25
-cooldown_ramp_seconds = 150.0
+cooldown_ramp_seconds = 210.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_2_Norm"), SubResource("Rule_2_Cone"), SubResource("Rule_2_Paper"), SubResource("Rule_2_Bucket"), SubResource("Rule_2_Pole"), SubResource("Rule_2_Screen")])
 
 [sub_resource type="Resource" id="Rule_3_Norm"]

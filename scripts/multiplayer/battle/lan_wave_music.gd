@@ -5,10 +5,8 @@ extends Node
 const FRONT := preload("res://assets/audio/BGM/front_day.mp3")
 ## 第三波实际投出首只僵尸时才进入决战曲。
 const FINALE := preload("res://assets/audio/BGM/boss.mp3")
-## 新兵种解锁的短提示与末波警报使用不同音色。
-const UNLOCK := preload("res://assets/audio/SFX/item/chime.ogg")
-## 与单机原版末波红字配套的音效。
-const WARNING := preload("res://assets/audio/SFX/progress/finalwave.ogg")
+## 使用单机「一大波僵尸即将来袭」警报；第二波只继续背景音乐，不另播提示音。
+const WARNING := preload("res://assets/audio/SFX/progress/hugewave.ogg")
 ## 双轨等功率交叠的真实时长，不因游戏加速而变成硬切。
 const FADE_SECONDS := 1.0
 ## 末波提示仅用于预警，不锁住鼠标或延迟进攻。
@@ -47,10 +45,7 @@ func present(state: Dictionary, words: UIRemindWord) -> void:
 		SoundManager.play_bgm_if_changed(FRONT)
 	if wave > _wave:
 		_wave = wave
-		if wave == 1:
-			_cue.stream = UNLOCK
-			_cue.play()
-		elif wave == 2:
+		if wave == 2:
 			_words = words
 			_words.final_wave.show()
 			_words.show()

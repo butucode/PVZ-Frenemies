@@ -1,7 +1,7 @@
 extends Node
 class_name SoundManagerClass
 
-## 对象池通过去重并开始播放 [param stream] 后发出，监听者可复用已选取的随机音效。
+## 对象池开始播放 [param stream] 后发出，监听者可复用已选取的随机音效。
 signal sfx_played(stream: AudioStream)
 
 enum Bus {MASTER, BGM, SFX}
@@ -268,10 +268,12 @@ const SFXCarzyDaveMap := {
 ## 音效对象池实现
 var sfx_bullet_pool = []
 
-func play_sfx_with_pool(sfx_resource: AudioStream) -> AudioStreamPlayer:
-	if sfx_resource in curr_frame_sfx:
-		return
-	curr_frame_sfx.append(sfx_resource)
+## 播放 [param sfx_resource]；默认按物理帧去重。[param allow_repeat] 仅供必须逐次反馈的确认操作，绕过普通去重。
+func play_sfx_with_pool(sfx_resource: AudioStream, allow_repeat: bool = false) -> AudioStreamPlayer:
+	if not allow_repeat:
+		if sfx_resource in curr_frame_sfx:
+			return
+		curr_frame_sfx.append(sfx_resource)
 
 	var player: AudioStreamPlayer
 	# 从池中获取可用播放器

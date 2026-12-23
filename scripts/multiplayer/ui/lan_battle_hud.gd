@@ -218,7 +218,12 @@ func _slot(index: int) -> Rect2:
 	return bank.slot(index)
 
 
-## [param index] 对应植物卡再次点击时取消；僵尸卡可在冷却时切换并持续持有，超出实际卡数时忽略。
+## 当前房主确认的末波允许僵尸连点；其他波次与植物卡一样单次投放后收卡。
+func _keep_zombie_card() -> bool:
+	return not _plants and _state.wave == 2
+
+
+## [param index] 对应普通卡再次点击时取消；末波僵尸可在冷却时切换并持续持卡，越界忽略。
 func _select(index: int) -> void:
 	if index >= 0 and index < _cards.size() and _cards[index] != null and not _finished() and not _stalled:
 		if not _plants and bank.groups[index] > _state.wave:
@@ -230,7 +235,7 @@ func _select(index: int) -> void:
 		# 预先提示不可用卡牌，主机仍然独立执行同一操作的完整校验。
 		var id := _cards[index].content_id
 		var cd: float = (_state.plants if _plants else _state.zombies).get(id, 0.0) # 快照中的剩余秒数。
-		if _plants and cd > 0.0:
+		if not _keep_zombie_card() and cd > 0.0:
 			tell("冷却还剩 %d 秒" % ceili(cd))
 			return
 		if _plants and _state.sun < CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]:
@@ -239,7 +244,7 @@ func _select(index: int) -> void:
 		if not _plants and _remaining(id) <= 0:
 			tell("该兵种当前名额已用完")
 			return
-		_selected = -1 if _plants and _selected == index else index
+		_selected = -1 if not _keep_zombie_card() and _selected == index else index
 		SoundManager.play_other_SFX("tap2" if _selected == -1 else "seedlift")
 		queue_redraw()
 
@@ -328,11 +333,9 @@ func _click(point: Vector2) -> void:
 			return
 		if _plants and not _can_preview(target):
 			return
-		# 植物维持原有一次种植后收卡；僵尸持续持卡，由最新权威快照决定名额耗尽。
+		# 植物及前两波僵尸单次落地后收卡，末波由权威快照决定名额是否耗尽。
 		var id := _cards[_selected].content_id # 本次选择的角色。
-		if _plants:
-			_selected = -1
-		else:
+		if not _plants:
 			if not _zombie_can_input():
 				return
 			if _remaining(id) <= 0:
@@ -342,6 +345,8 @@ func _click(point: Vector2) -> void:
 			if cd > 0.0:
 				tell("冷却还剩 %.1f 秒" % cd)
 				return
+		if not _keep_zombie_card():
+			_selected = -1
 		command.emit(Action.Plant if _plants else Action.Deploy, id, target, _state.wave)
 		queue_redraw()
 
