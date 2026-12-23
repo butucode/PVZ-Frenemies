@@ -49,7 +49,7 @@ var _entities := PackedInt32Array()
 var _cards: Array[ResourceCardReference] = []
 ## 最近一次指针事件在本层的坐标；同步帧刷新预览时不重新查询系统鼠标。
 var _pointer := Vector2.ZERO
-## 植物方随鼠标移动的单机卡片静态图。
+## 当前随鼠标移动的原版角色静态图，植物和僵尸均共用。
 var _held: Node2D
 ## 单机铲子随鼠标移动时的实际图形。
 var _spade: RealShovel
@@ -74,12 +74,13 @@ var _notice_end := 0
 var _stalled := false
 
 
-## 按 [param stalled] 显示或取消网络等待提示。掉线时清空手持卡以免恢复后误触。
+## 按 [param stalled] 显示或取消网络等待提示。植物清空手持，僵尸暂时隐藏持卡并禁止积压操作。
 func show_stall(stalled: bool) -> void:
 	if _stalled != stalled:
 		_stalled = stalled
-		if stalled:
+		if stalled and _plants:
 			_selected = -1
+		_position_preview()
 		queue_redraw()
 
 
@@ -165,8 +166,6 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 			tell("第 %d 波开始" % (state.wave + 1))
 		elif state.phase == LanDefenseRules.Phase.Resting:
 			tell("稍作休整，下一波即将开始")
-		if not _plants and state.phase != LanDefenseRules.Phase.Deploying:
-			_selected = -1
 	_state = state
 	_entities = entities
 	if _finished():
@@ -178,11 +177,15 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 		menu.hide()
 		queue_redraw()
 		return
-	if state.pause_id != 0 or menu.page != MENU.Page.Closed:
+	if _plants and (state.pause_id != 0 or menu.page != MENU.Page.Closed):
 		_selected = -1
+	elif not _plants and _selected >= 0:
+		# 名额以房主确认的当前累计剩余次数为准，连点发送期间不预扣。
+		if _remaining(_cards[_selected].content_id) <= 0:
+			_selected = -1
+	menu.set_pause(state.pause_id != 0, state.pause_id == multiplayer.get_unique_id(), state.pause_left)
 	if _selected != -1:
 		_position_preview()
-	menu.set_pause(state.pause_id != 0, state.pause_id == multiplayer.get_unique_id(), state.pause_left)
 	bank.refresh(state, _rules, _selected)
 	# 波次进度只显示开放阶段，不展示任何投放数字。
 	var fraction := 0.0 # 临近下一组时逐渐逼近旗帜。
@@ -215,7 +218,7 @@ func _slot(index: int) -> Rect2:
 	return bank.slot(index)
 
 
-## [param index] 对应的卡槽被再次点击时取消，超出实际卡数时忽略。
+## [param index] 对应植物卡再次点击时取消；僵尸卡可在冷却时切换并持续持有，超出实际卡数时忽略。
 func _select(index: int) -> void:
 	if index >= 0 and index < _cards.size() and _cards[index] != null and not _finished() and not _stalled:
 		if not _plants and bank.groups[index] > _state.wave:
@@ -227,7 +230,7 @@ func _select(index: int) -> void:
 		# 预先提示不可用卡牌，主机仍然独立执行同一操作的完整校验。
 		var id := _cards[index].content_id
 		var cd: float = (_state.plants if _plants else _state.zombies).get(id, 0.0) # 快照中的剩余秒数。
-		if cd > 0.0:
+		if _plants and cd > 0.0:
 			tell("冷却还剩 %d 秒" % ceili(cd))
 			return
 		if _plants and _state.sun < CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]:
@@ -236,7 +239,7 @@ func _select(index: int) -> void:
 		if not _plants and _remaining(id) <= 0:
 			tell("该兵种当前名额已用完")
 			return
-		_selected = -1 if _selected == index else index
+		_selected = -1 if _plants and _selected == index else index
 		SoundManager.play_other_SFX("tap2" if _selected == -1 else "seedlift")
 		queue_redraw()
 
@@ -292,7 +295,7 @@ func _gui_input(event: InputEvent) -> void:
 
 ## 按逻辑屏幕坐标 [param point] 查找目标。服务器会再次检查阵营、卡组、坐标和资源。
 func _click(point: Vector2) -> void:
-	if _state.is_empty() or _finished() or _stalled or menu.page != MENU.Page.Closed:
+	if _state.is_empty() or _finished() or _stalled or _state.pause_id != 0 or menu.page != MENU.Page.Closed:
 		return
 	# 在顶部卡槽选取角色。
 	for index: int in range(_cards.size()):
@@ -325,9 +328,20 @@ func _click(point: Vector2) -> void:
 			return
 		if _plants and not _can_preview(target):
 			return
-		# 发送前收起卡片，以免同步返回的结果又改变选中下标。
-		var id := _cards[_selected].content_id
-		_selected = -1
+		# 植物维持原有一次种植后收卡；僵尸持续持卡，由最新权威快照决定名额耗尽。
+		var id := _cards[_selected].content_id # 本次选择的角色。
+		if _plants:
+			_selected = -1
+		else:
+			if not _zombie_can_input():
+				return
+			if _remaining(id) <= 0:
+				_selected = -1
+				return
+			var cd: float = _state.zombies.get(id, 0.0) # 主机确认的剩余冷却秒数。
+			if cd > 0.0:
+				tell("冷却还剩 %.1f 秒" % cd)
+				return
 		command.emit(Action.Plant if _plants else Action.Deploy, id, target, _state.wave)
 		queue_redraw()
 
@@ -358,12 +372,12 @@ func _change_hand() -> void:
 		_preview = character.duplicate() as Node2D
 		_preview.modulate.a = 0.5
 		add_child(_preview)
-		if _plants:
-			_held = art
-			_held.z_index = 3
-			add_child(_held)
-		else:
-			art.free()
+		_held = art
+		_held.z_index = 3
+		if not _plants:
+			# 随鼠标的小图避免挡住整行，出生点仍保留原比例预览。
+			_held.scale = Vector2(0.65, 0.65)
+		add_child(_held)
 	_position_preview()
 
 
@@ -388,6 +402,12 @@ func _can_preview(target: Vector2i) -> bool:
 	return condition.judge_is_can_plant(cell, id)
 
 
+## 返回目前允许僵尸发送投放请求的阶段及连接状态；短暂停顿保留持卡，但隐藏虚影且不积压命令。
+func _zombie_can_input() -> bool:
+	return not _state.is_empty() and not _stalled and _state.pause_id == 0 \
+			and menu.page == MENU.Page.Closed and _state.phase == LanDefenseRules.Phase.Deploying
+
+
 ## 移动时只读取本地状态。植物对齐格子锚点，僵尸预览与正式投放共用同行的出生标记。
 func _position_preview() -> void:
 	var point := _pointer # HUD 画布坐标。
@@ -400,7 +420,12 @@ func _position_preview() -> void:
 		return
 	if is_instance_valid(_held):
 		_held.position = point
-	_preview.visible = _can_preview(target) if _plants else target.x >= 0
+		if not _plants:
+			_held.visible = _zombie_can_input()
+			var cooling := float(_state.zombies.get(_cards[_selected].content_id, 0.0)) > 0.0 # 冷却期仍持卡并灰显。
+			_held.modulate = Color(0.6, 0.6, 0.6, 0.85) if cooling else Color.WHITE
+			_preview.modulate = Color(0.6, 0.6, 0.6, 0.35) if cooling else Color(1, 1, 1, 0.5)
+	_preview.visible = _can_preview(target) if _plants else _zombie_can_input() and target.x >= 0
 	if not _preview.visible:
 		return
 	if _plants:
@@ -425,7 +450,7 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 
 ## 绘制进攻方目标行。血量由角色自带的血量组件根据房间选项显示。
 func _draw_field() -> void:
-	if not _plants and _selected >= 0 and not _finished():
+	if not _plants and _selected >= 0 and _zombie_can_input():
 		# 悬停时与投放共用同一行判定。
 		var target := _field.hit_cell(_pointer, not _plants)
 		if target.x >= 0:
@@ -446,6 +471,13 @@ func _draw() -> void:
 	if _state.is_empty() or _finished():
 		return
 	_draw_field()
+	if not _plants and _selected >= 0 and _zombie_can_input():
+		var cd: float = _state.zombies.get(_cards[_selected].content_id, 0.0) # 当前持卡的实际剩余秒数。
+		if cd > 0.0:
+			var at := Vector2(clampf(_pointer.x + 12.0, 0.0, size.x - 92.0), clampf(_pointer.y + 18.0, 0.0, size.y - 26.0)) # 避开屏幕边缘的计时标签。
+			var box := Rect2(at, Vector2(92, 26)) # 小型冷却提示。
+			draw_rect(box, Color("#442515dd"))
+			_label(box, "%.1f 秒" % cd, 15, GOLD)
 	if _state.phase in [LanDefenseRules.Phase.Preparing, LanDefenseRules.Phase.Resting]:
 		_label(Rect2(803, 10, 154, 32), ("布防 %d 秒" if _state.phase == LanDefenseRules.Phase.Preparing else "休整 %d 秒") % ceili(_state.seconds), 18, INK)
 	if _stalled or Time.get_ticks_msec() < _notice_end:

@@ -55,6 +55,8 @@ var phase: Phase = Phase.Preparing
 var wave: int = 0
 ## 阶段剩余游戏秒数，进攻时表示距离下一组解锁的时间，末波不计时。
 var seconds: float = 0.0
+## 当前波次已经过的进攻游戏秒数，布防及休整期间不推进，切波归零。
+var wave_elapsed: float = 0.0
 ## 植物方本局可用阳光。
 var sun: int = 0
 ## 当前及此前各波可成功投放的剩余总名额。
@@ -180,9 +182,43 @@ func start(field: LanFrontField) -> void:
 	_field.begin()
 
 
-## 进入下一波时只追加名额，不回收旧兵种、冷却或尚在战斗的角色。
+## 返回兵种 [param id] 在 [param current] 波经 [param elapsed] 游戏秒后的完整冷却时长；未开放为 0。
+func zombie_cooldown_duration(id: int, current: int, elapsed: float) -> float:
+	var settings := config.waves[current] # 当前波次配置。
+	var rule := settings.get_rule(id) # 本波兵种基础冷却与次数。
+	return rule.cooldown_seconds * settings.cooldown_multiplier(elapsed) if rule != null else 0.0
+
+
+## 将剩余冷却从 [param previous] 波的 [param elapsed] 时点平滑换算到当前时点，保持已完成比例。
+## 进入零冷却波时立即清空所有旧兵种的剩余冷却，不影响植物冷却。
+func _retime_zombie_cooldowns(previous: int, elapsed: float) -> void:
+	for id: int in zombie_cd: # 已解锁且具有冷却记录的兵种编号。
+		var old_duration := zombie_cooldown_duration(id, previous, elapsed) # 旧时点完整冷却。
+		var new_duration := zombie_cooldown_duration(id, wave, wave_elapsed) # 当前时点完整冷却。
+		if new_duration <= 0.0 or old_duration <= 0.0:
+			zombie_cd[id] = 0.0
+		elif old_duration != new_duration:
+			zombie_cd[id] = clampf(zombie_cd[id] * new_duration / old_duration, 0.0, new_duration)
+
+
+## 首次进入本波时初始化新解锁兵种的等待；[param previous] 小于 0 表示第一波开始。
+## 零冷却波不加任何首次等待，老兵种的冷却进度保持不变。
+func _open_new_zombies(previous: int) -> void:
+	for rule: ZombieDeploymentRule in config.waves[wave].candidates: # 本波开放的兵种。
+		if previous >= 0 and config.waves[previous].get_rule(rule.zombie_type) != null:
+			continue
+		var duration := zombie_cooldown_duration(rule.zombie_type, wave, wave_elapsed) # 当前有效完整冷却时长。
+		zombie_cd[rule.zombie_type] = minf(rule.opening_delay_seconds, duration)
+
+
+## 进入下一波时追加名额、保留旧兵种及存活角色，按新倍率换算剩余冷却。
 func _unlock() -> void:
+	var previous := wave # 切波前的波次索引。
+	var elapsed := wave_elapsed # 切波前的进攻时长。
 	wave += 1
+	wave_elapsed = 0.0
+	_retime_zombie_cooldowns(previous, elapsed)
+	_open_new_zombies(previous)
 	quota += config.waves[wave].quota
 	seconds = config.waves[wave].unlock_seconds if wave + 1 < config.waves.size() else 0.0
 	phase = Phase.Deploying
@@ -193,13 +229,18 @@ func advance(delta: float) -> void:
 	if phase == Phase.Finished:
 		return
 	for timers: Dictionary in [plant_cd, zombie_cd]: # 两方都按主机时间计算冷却。
-		for id: int in timers: # 本局已使用过的角色编号。
+		for id: int in timers: # 本局具有冷却记录的角色编号。
 			timers[id] = maxf(0.0, timers[id] - delta)
+	if phase in [Phase.Deploying, Phase.Clearing]:
+		var previous_elapsed := wave_elapsed # 本次倍率推进前的时点。
+		wave_elapsed += delta
+		_retime_zombie_cooldowns(wave, previous_elapsed)
 	seconds = maxf(0.0, seconds - delta)
 	if phase == Phase.Preparing:
 		if seconds <= 0.0:
 			phase = Phase.Deploying
 			seconds = config.waves[0].unlock_seconds
+			_open_new_zombies(-1)
 		return
 	if phase == Phase.Resting:
 		if seconds <= 0.0:
@@ -309,7 +350,7 @@ func _deploy(id: CharacterRegistry.ZombieType, lane: int) -> String:
 	quota -= 1
 	used[wave] += 1
 	deployed[id] = count + 1
-	zombie_cd[id] = rule.cooldown_seconds
+	zombie_cd[id] = zombie_cooldown_duration(id, wave, wave_elapsed)
 	# 最后一个名额在本次可靠回执里就应显示为清场，不能再出现一帧可投放。
 	if quota == 0:
 		advance(0.0)
@@ -331,7 +372,7 @@ func collect(player_id: int, item: Sun) -> String:
 ## 返回资源和阶段快照。复制计数表，避免后续主机帧修改已提交给显示层的内容。
 func snapshot() -> Dictionary:
 	return {
-		"phase": phase, "wave": wave, "seconds": seconds, "quota": quota, "sun": sun,
+		"phase": phase, "wave": wave, "seconds": seconds, "wave_elapsed": wave_elapsed, "quota": quota, "sun": sun,
 		"plants": plant_cd.duplicate(), "zombies": zombie_cd.duplicate(), "deployed": deployed.duplicate(),
 		"used": used.duplicate(), "surrendered": surrendered, "alive": _field.zombie_manager.curr_zombie_num,
 		"winner": winner,

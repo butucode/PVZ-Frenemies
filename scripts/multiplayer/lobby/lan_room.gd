@@ -21,7 +21,7 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 11
+const PROTOCOL_VERSION: int = 12
 ## 房间开关的稳定编号与控制台文字。只有登记的开关可同步，未开启的项目默认关闭。
 const OPTION_LABELS := {"plant_hp": "显示植物血量", "zombie_hp": "显示僵尸血量"}
 ## 建连和入房确认的最长等待秒数，防止无响应的连接一直占用房间。

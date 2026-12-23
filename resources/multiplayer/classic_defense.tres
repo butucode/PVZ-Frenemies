@@ -16,6 +16,7 @@ resource_name = "路障"
 script = ExtResource("rule")
 zombie_type = 3
 cooldown_seconds = 4.0
+opening_delay_seconds = 7.0
 max_deployments = 0
 
 [sub_resource type="Resource" id="Rule_1_Paper"]
@@ -23,6 +24,7 @@ resource_name = "读报"
 script = ExtResource("rule")
 zombie_type = 6
 cooldown_seconds = 4.0
+opening_delay_seconds = 14.0
 max_deployments = 0
 
 [sub_resource type="Resource" id="Wave_1"]
@@ -31,6 +33,9 @@ script = ExtResource("wave")
 quota = 15
 card_slots = 3
 unlock_seconds = 120.0
+cooldown_start_multiplier = 5.5
+cooldown_end_multiplier = 3.5
+cooldown_ramp_seconds = 120.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_1_Norm"), SubResource("Rule_1_Cone"), SubResource("Rule_1_Paper")])
 
 [sub_resource type="Resource" id="Rule_2_Norm"]
@@ -59,6 +64,7 @@ resource_name = "铁桶"
 script = ExtResource("rule")
 zombie_type = 5
 cooldown_seconds = 8.0
+opening_delay_seconds = 6.0
 max_deployments = 10
 
 [sub_resource type="Resource" id="Rule_2_Pole"]
@@ -66,6 +72,7 @@ resource_name = "撑杆跳"
 script = ExtResource("rule")
 zombie_type = 4
 cooldown_seconds = 10.0
+opening_delay_seconds = 10.0
 max_deployments = 8
 
 [sub_resource type="Resource" id="Rule_2_Screen"]
@@ -73,6 +80,7 @@ resource_name = "铁栅门"
 script = ExtResource("rule")
 zombie_type = 7
 cooldown_seconds = 10.0
+opening_delay_seconds = 14.0
 max_deployments = 8
 
 [sub_resource type="Resource" id="Wave_2"]
@@ -81,69 +89,72 @@ script = ExtResource("wave")
 quota = 25
 card_slots = 3
 unlock_seconds = 150.0
+cooldown_start_multiplier = 3.0
+cooldown_end_multiplier = 1.25
+cooldown_ramp_seconds = 150.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_2_Norm"), SubResource("Rule_2_Cone"), SubResource("Rule_2_Paper"), SubResource("Rule_2_Bucket"), SubResource("Rule_2_Pole"), SubResource("Rule_2_Screen")])
 
 [sub_resource type="Resource" id="Rule_3_Norm"]
 resource_name = "普通"
 script = ExtResource("rule")
 zombie_type = 1
-cooldown_seconds = 2.0
+cooldown_seconds = 0.0
 max_deployments = 0
 
 [sub_resource type="Resource" id="Rule_3_Cone"]
 resource_name = "路障"
 script = ExtResource("rule")
 zombie_type = 3
-cooldown_seconds = 4.0
+cooldown_seconds = 1.0
 max_deployments = 0
 
 [sub_resource type="Resource" id="Rule_3_Paper"]
 resource_name = "读报"
 script = ExtResource("rule")
 zombie_type = 6
-cooldown_seconds = 4.0
+cooldown_seconds = 1.5
 max_deployments = 0
 
 [sub_resource type="Resource" id="Rule_3_Bucket"]
 resource_name = "铁桶"
 script = ExtResource("rule")
 zombie_type = 5
-cooldown_seconds = 8.0
+cooldown_seconds = 2.0
 max_deployments = 10
 
 [sub_resource type="Resource" id="Rule_3_Pole"]
 resource_name = "撑杆跳"
 script = ExtResource("rule")
 zombie_type = 4
-cooldown_seconds = 10.0
+cooldown_seconds = 2.5
 max_deployments = 8
 
 [sub_resource type="Resource" id="Rule_3_Screen"]
 resource_name = "铁栅门"
 script = ExtResource("rule")
 zombie_type = 7
-cooldown_seconds = 10.0
+cooldown_seconds = 2.5
 max_deployments = 8
 
 [sub_resource type="Resource" id="Rule_3_Football"]
 resource_name = "橄榄球"
 script = ExtResource("rule")
 zombie_type = 8
-cooldown_seconds = 15.0
+cooldown_seconds = 3.0
 max_deployments = 5
 
 [sub_resource type="Resource" id="Rule_3_Ladder"]
 resource_name = "梯子"
 script = ExtResource("rule")
 zombie_type = 22
-cooldown_seconds = 12.0
+cooldown_seconds = 3.0
 max_deployments = 5
 
 [sub_resource type="Resource" id="Rule_3_Gargantuar"]
 resource_name = "巨人"
 script = ExtResource("rule")
 zombie_type = 24
-cooldown_seconds = 30.0
+cooldown_seconds = 5.0
 max_deployments = 3
 
 [sub_resource type="Resource" id="Wave_3"]
@@ -152,6 +163,9 @@ script = ExtResource("wave")
 quota = 40
 card_slots = 4
 unlock_seconds = 0.0
+cooldown_start_multiplier = 1.5
+cooldown_end_multiplier = 1.0
+cooldown_ramp_seconds = 90.0
 candidates = Array[ExtResource("rule")]([SubResource("Rule_3_Norm"), SubResource("Rule_3_Cone"), SubResource("Rule_3_Paper"), SubResource("Rule_3_Bucket"), SubResource("Rule_3_Pole"), SubResource("Rule_3_Screen"), SubResource("Rule_3_Football"), SubResource("Rule_3_Ladder"), SubResource("Rule_3_Gargantuar")])
 
 [resource]

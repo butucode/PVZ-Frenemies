@@ -75,8 +75,9 @@ func get_room_rules() -> PackedByteArray:
 		var pool := []
 		# 同一兵种跨波出现时分别写入各波参数。
 		for rule: ZombieDeploymentRule in wave.candidates:
-			pool.append([rule.zombie_type, rule.cooldown_seconds, rule.max_deployments])
-		rules.append([wave.quota, wave.card_slots, wave.unlock_seconds, pool])
+			pool.append([rule.zombie_type, rule.cooldown_seconds, rule.opening_delay_seconds, rule.max_deployments])
+		rules.append([wave.quota, wave.card_slots, wave.unlock_seconds, wave.cooldown_start_multiplier,
+				wave.cooldown_end_multiplier, wave.cooldown_ramp_seconds, pool])
 	return var_to_bytes(rules)
 
 

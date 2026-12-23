@@ -8,6 +8,12 @@ class_name DefenseWaveConfig
 @export_range(1, 15) var card_slots: int = 3
 ## 自动开放下一组的间隔（游戏秒），0 表示仅清场推进。解锁不清空未用名额。
 @export_range(0.0, 600.0, 1.0, "or_greater") var unlock_seconds: float = 0.0
+## 本波开始时的冷却时长倍率，0 表示该波初始无冷却。
+@export_range(0.0, 10.0, 0.05, "or_greater") var cooldown_start_multiplier: float = 1.0
+## 本波逐渐达到的冷却时长倍率；0 表示解除兵种冷却。
+@export_range(0.0, 10.0, 0.05, "or_greater") var cooldown_end_multiplier: float = 1.0
+## 从开始倍率过渡到结束倍率所用的游戏秒数；0 表示立即采用结束倍率。
+@export_range(0.0, 600.0, 1.0, "or_greater") var cooldown_ramp_seconds: float = 0.0
 ## 按候选界面展示顺序排列，同一波中每种僵尸只能出现一次。
 @export var candidates: Array[ZombieDeploymentRule] = []
 
@@ -21,6 +27,13 @@ func get_rule(zombie_type: int) -> ZombieDeploymentRule:
 	return null
 
 
+## 按 [param elapsed] 波内已经过的游戏秒数计算当前冷却时长倍率，达到过渡时间后保持结束倍率。
+func cooldown_multiplier(elapsed: float) -> float:
+	if cooldown_ramp_seconds <= 0.0:
+		return cooldown_end_multiplier
+	return lerpf(cooldown_start_multiplier, cooldown_end_multiplier, clampf(elapsed / cooldown_ramp_seconds, 0.0, 1.0))
+
+
 ## 返回本波配置错误；同时检查全部兵种能否用完名额。
 func validate() -> PackedStringArray:
 	# 错误由上层配置统一补充波次编号。
@@ -31,6 +44,11 @@ func validate() -> PackedStringArray:
 		errors.append("卡槽数必须在 1 至 15 之间。")
 	if not is_finite(unlock_seconds) or unlock_seconds < 0.0:
 		errors.append("解锁间隔必须为非负有限秒数。")
+	# 两个端点和过渡时长都必须可安全参与冷却计算。
+	for value: float in [cooldown_start_multiplier, cooldown_end_multiplier, cooldown_ramp_seconds]:
+		if not is_finite(value) or value < 0.0:
+			errors.append("冷却倍率及过渡时长必须为非负有限数值。")
+			break
 
 	# 兵种编号只登记一次，重复条目不能增加投放能力。
 	var seen: Dictionary[int, bool] = {}
@@ -47,7 +65,8 @@ func validate() -> PackedStringArray:
 			errors.append("僵尸编号 %d 重复。" % rule.zombie_type)
 			continue
 		seen[rule.zombie_type] = true
-		if not is_finite(rule.cooldown_seconds) or rule.cooldown_seconds < 0.0 or rule.max_deployments < 0:
+		if not is_finite(rule.cooldown_seconds) or rule.cooldown_seconds < 0.0 or rule.max_deployments < 0 \
+				or not is_finite(rule.opening_delay_seconds) or rule.opening_delay_seconds < 0.0:
 			errors.append("僵尸编号 %d 的冷却或次数上限无效。" % rule.zombie_type)
 			continue
 		available += rule.capacity(quota)

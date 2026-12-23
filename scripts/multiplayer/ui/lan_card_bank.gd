@@ -219,7 +219,7 @@ func refresh(state: Dictionary, rules: LanDefenseRules, selected: int) -> void:
 			stock.text = "未解锁" if locked else "×%d" % left
 			disabled = locked or left <= 0 or state.phase != LanDefenseRules.Phase.Deploying
 			if not locked:
-				duration = rules.config.waves[state.wave].get_rule(id).cooldown_seconds
+				duration = rules.zombie_cooldown_duration(id, state.wave, state.wave_elapsed)
 		var mask: ProgressBar = card.get_node("ProgressBar") # 单机冷却遮罩，由快照更新。
 		mask.max_value = maxf(duration, 0.01)
 		mask.value = cd
