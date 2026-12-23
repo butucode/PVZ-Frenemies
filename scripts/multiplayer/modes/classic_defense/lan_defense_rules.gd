@@ -45,8 +45,8 @@ const ZOMBIES := [
 var config: ClassicDefenseConfig
 ## 玩家身份的唯一来源，客机没有本对象的裁决权。
 var _mode: BattleModeBase
-## 本机已确认的卡组副本，只供显示，房主校验操作时始终读取对局内的原始阵容。
-var _local_decks: Array[Array] = []
+## 两边已锁定的展示卡组，以是否为植物方区分。实际投放仍由房主按原始阵容裁决。
+var _decks: Dictionary[bool, Array] = {}
 ## 由主机驱动的场景，实际生成成功才结算资源。
 var _field: LanFrontField
 ## 当前阶段，主机在双方进入前院后开始计时。
@@ -132,18 +132,33 @@ func submit(mode: BattleModeBase, player_id: int, choices: Array) -> String:
 	return mode.submit_loadout(player_id, decks)
 
 
-## 仅缓存本人已确认的 [param choices]，用于整局固定位置展示。阵营 [param plants] 来自房间抽签。
+## 双方锁定后，房主只公开 [param plants] 对应阵营各组的角色编号，不含兵种名额等战斗数据。
+func roster(plants: bool) -> Array:
+	var pages: Array = [] # 按选卡分组顺序发送，与提交时的格式相同。
+	if _mode == null or not _mode.is_ready():
+		return pages
+	var faction := BattleModeBase.Faction.Plant if plants else BattleModeBase.Faction.Zombie # 已锁定的阵营。
+	for group: int in range(1 if plants else config.waves.size()): # 对局接口的页号从 1 开始。
+		var ids := PackedInt32Array() # 空组保留页号。
+		for card: ResourceCardReference in _mode.get_deck(faction, group + 1): # 只传卡片身份。
+			ids.append(card.content_id)
+		pages.append(ids)
+	return pages
+
+
+## 仅缓存房主已确认的 [param choices]，用于阵容和整局固定位置展示。[param plants] 区分攻防。
 func remember(plants: bool, choices: Array) -> void:
-	_local_decks = decode(plants, choices)
+	_decks[plants] = decode(plants, choices)
 
 
 ## 返回 [param plants] 阵营固定卡槽，未选择的位置以 null 占位，切波时只更新锁定状态。
 func slots(plants: bool) -> Array[ResourceCardReference]:
 	var result: Array[ResourceCardReference] = [] # 每组独立补空，禁止后组向前挤占位置。
-	for group: int in range(_local_decks.size()): # 植物只有一组。
+	var decks: Array = _decks.get(plants, []) # 尚未收到确认时没有可用卡槽。
+	for group: int in range(decks.size()): # 植物只有一组。
 		var capacity := config.plant_slots if plants else config.waves[group].card_slots # 当前组容量。
 		var end := result.size() + capacity # 固定的右边界。
-		result.append_array(_local_decks[group])
+		result.append_array(decks[group])
 		result.resize(end)
 	return result
 

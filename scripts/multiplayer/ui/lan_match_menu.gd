@@ -27,12 +27,12 @@ var pause_button: BaseButton
 var secondary: BaseButton
 ## 单机底部大按钮，暂停时只有申请人能继续。
 var primary: BaseButton
-## 对话框标题和倒计时。
-var title := Label.new()
-## 二次确认、催促短句及结算原因。
-var detail := Label.new()
-## 遮住战场输入，打开设置时不影响另一方。
-var shade := ColorRect.new()
+## 对话框标题和倒计时；绑定窗口时才创建。
+var title: Label
+## 二次确认、催促短句及结算原因；绑定窗口时才创建。
+var detail: Label
+## 遮住战场输入，打开设置时不影响另一方；绑定窗口时才创建。
+var shade: ColorRect
 ## 当前客户端是否为暂停发起人。
 var owner_pause := false
 ## 暂停期间的轻微摇动，重复催促时先还原窗口。
@@ -61,6 +61,7 @@ func setup(field: LanFrontField) -> void:
 	opener.position = Vector2(size.x - 104, 0)
 	opener.show()
 	_bind(opener, toggle)
+	shade = ColorRect.new()
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	shade.color = Color(0, 0, 0, 0.46)
@@ -78,6 +79,8 @@ func setup(field: LanFrontField) -> void:
 	_bind(pause_button, _pause)
 	_bind(secondary, _secondary)
 	_bind(primary, _primary)
+	title = Label.new()
+	detail = Label.new()
 	for label: Label in [title, detail]: # 文字置于原窗口空白区，不遮挡按钮。
 		dialog.add_child(label)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -180,7 +183,7 @@ func nudge(line: String) -> void:
 ## [param won] 表示本地胜负，[param reason] 描述本局结束方式。
 func result(won: bool, reason: String) -> void:
 	_show_page(Page.Result)
-	title.text = "你赢了！" if won else "你输了"
+	title.text = "你赢了" if won else "你输了"
 	title.position = Vector2(68, 119)
 	title.size = Vector2(276, 86)
 	title.add_theme_font_size_override("font_size", 52)

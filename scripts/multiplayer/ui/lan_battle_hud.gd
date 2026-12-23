@@ -27,10 +27,10 @@ const GOLD := Color("#ffdf75")
 const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
 ## 只修改本局菜单节点的联机适配器。
 const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
-## 一整局保持固定顺序的卡槽。
-var bank := BANK.new()
-## 音量、投降、暂停、催促和再战操作。
-var menu := MENU.new()
+## 一整局保持固定顺序的卡槽；草坪加载前保持空引用，避免退出选卡时遗留游离节点。
+var bank: BANK
+## 音量、投降、暂停、催促和再战操作；草坪加载时才创建。
+var menu: MENU
 ## 单机原版旗帜进度条。
 var flags: FlagProgressBar
 ## 本局原版铲子。
@@ -43,7 +43,7 @@ var _rules: LanDefenseRules
 var _plants: bool
 ## 最近一次收到的主机状态，空字典表示等待双方加载。
 var _state: Dictionary = {}
-## 当前可见的实体记录，供阳光拾取和血条定位使用。
+## 当前可见的实体记录，供阳光拾取使用。
 var _entities := PackedInt32Array()
 ## 固定卡槽中的引用，null 表示空槽。
 var _cards: Array[ResourceCardReference] = []
@@ -100,6 +100,7 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 		field.camera_2d.global_position.x = maxf(field.camera_2d.global_position.x, spawn.global_position.x - size.x + 84.0)
 		field.camera_2d.force_update_scroll()
 	_cards = _rules.slots(plants)
+	bank = BANK.new()
 	add_child(bank)
 	bank.setup(rules, plants, false)
 	for index: int in range(_cards.size()): # 原位保留未解锁和未选择的格子。
@@ -120,6 +121,7 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	flags.position = Vector2(890, 567)
 	flags.create_flag(rules.config.waves.size())
 	BANK.ignore_input(flags)
+	menu = MENU.new()
 	menu.z_index = 5
 	add_child(menu)
 	menu.setup(field)
@@ -239,7 +241,15 @@ func _select(index: int) -> void:
 		queue_redraw()
 
 
-## 键盘 [param event] 支持数字键选卡，Esc 先取消选中，再切换菜单。
+## 根据项目的单机卡槽动作解析 [param event]，未绑定时返回 -1。卡槽 10 对应主键盘的 0。
+func _shortcut(event: InputEventKey) -> int:
+	for index: int in range(mini(_cards.size(), 10)): # 空槽也占据固定按键，后组不会前移。
+		if event.is_action_pressed("ShortcutKeys_Card%d" % (index + 1)):
+			return index
+	return -1
+
+
+## 键盘 [param event] 沿用单机数字键和铲子映射，Esc 先取消选中，再切换菜单。
 func _input(event: InputEvent) -> void:
 	if _state.is_empty() or _finished() or not event is InputEventKey or not event.pressed or event.echo:
 		return
@@ -249,14 +259,15 @@ func _input(event: InputEvent) -> void:
 			_selected = -1
 		else:
 			menu.toggle()
-	elif menu.page != MENU.Page.Closed or _stalled:
+	elif menu.page != MENU.Page.Closed or _stalled or _state.pause_id != 0:
 		return
-	elif event.keycode in [KEY_S, KEY_F] and _plants:
+	elif _plants and (event.is_action_pressed("ShortcutKeys_Shovel") or event.keycode == KEY_S):
 		_selected = -1 if _selected == TOOL else TOOL
-	elif event.keycode >= KEY_0 and event.keycode <= KEY_9:
-		_select(9 if event.keycode == KEY_0 else event.keycode - KEY_1)
 	else:
-		return
+		var index := _shortcut(event) # 与鼠标点击共用阳光、冷却、波次和名额检查。
+		if index < 0:
+			return
+		_select(index)
 	queue_redraw()
 	get_viewport().set_input_as_handled()
 
@@ -412,7 +423,7 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 	draw_string(FONT, origin, value, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, pixels, color)
 
 
-## 绘制进攻方目标行和受伤单位的剩余耐久，防守方直接使用原版落点虚影。
+## 绘制进攻方目标行。血量由角色自带的血量组件根据房间选项显示。
 func _draw_field() -> void:
 	if not _plants and _selected >= 0 and not _finished():
 		# 悬停时与投放共用同一行判定。
@@ -423,18 +434,6 @@ func _draw_field() -> void:
 			area = area.merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
 			draw_rect(area, Color(1, 1, 0.68, 0.23))
 			draw_rect(area, GOLD, false, 2)
-	# 正常满血时不绘制血条，避免遮挡大量角色。
-	for offset: int in range(0, _entities.size(), LanFieldSync.Slot.SIZE):
-		# 仅包含生命值的记录才参与比例计算。
-		var maximum := _entities[offset + LanFieldSync.Slot.MAX_HP]
-		var hp := _entities[offset + LanFieldSync.Slot.HP] # 护具与本体的总耐久。
-		if maximum <= 0 or hp >= maximum:
-			continue
-		# 两个阵营按实际落脚位置绘制血条。
-		var plant := _entities[offset + LanFieldSync.Slot.KIND] == LanFieldSync.Kind.Plant
-		var pos := _entity_position(offset) + Vector2(-20, 4) # 角色底部偏移。
-		draw_rect(Rect2(pos, Vector2(40, 5)), INK)
-		draw_rect(Rect2(pos + Vector2.ONE, Vector2(38.0 * maxi(0, hp) / maximum, 3)), Color.GREEN_YELLOW if plant else Color.SALMON)
 
 
 ## [param id] 的剩余次数同时受总名额与累计兵种上限约束。

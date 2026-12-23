@@ -5,10 +5,12 @@ extends Control
 const NATIVE := preload("res://scenes/card_slot/card_slot_norm.tscn")
 ## 卡片在单机卡槽中的宽度及高度。
 const CARD_SIZE := Vector2(50, 70)
-## 无资源牌的僵尸栏仅保留原木框边缘，左上卡片与候选列对齐。
+## 无资源牌的木框边缘宽度，左上卡片与候选列对齐。
 const EDGE := 14
 ## 组框下方的波号字体。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
+## 当前卡槽第一张卡距木框的横向偏移，单位为逻辑像素。
+var _inset := EDGE
 ## 单机出战栏和资源数字。
 var tray: PanelContainer
 ## 只在选角时挂载，战斗中为 null。
@@ -24,7 +26,8 @@ var titles: Array[Label] = []
 
 
 ## 从 [param rules] 读取槽位与分组，[param defense] 为植物方，[param choosing] 指定是否挂载候选板。
-func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
+## [param showcase] 为双方共看的开场阵容，隐藏资源牌，仅展示角色和解锁分组。
+func setup(rules: LanDefenseRules, defense: bool, choosing: bool, showcase := false) -> void:
 	plants = defense
 	position = Vector2(133, 0)
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -43,7 +46,8 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
 				list.add_child(placeholder.duplicate())
 			groups.append(group)
 	cards.resize(groups.size())
-	if not plants:
+	var show_sun := plants and not showcase # 公开展示时两行木框使用相同左边距。
+	if not show_sun:
 		tray.get_node("SunLabelControl").free()
 		var wood := tray.get_theme_stylebox("panel").duplicate() as StyleBoxTexture # 仅裁切本局背景，保留原有九宫格拉伸。
 		var texture_size := wood.texture.get_size() # 避开资源图标，使用卡片区自带的左边框。
@@ -51,7 +55,8 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
 		wood.region_rect = Rect2(cut, 0, texture_size.x - cut, texture_size.y)
 		wood.texture_margin_left = EDGE
 		tray.add_theme_stylebox_override("panel", wood)
-	tray.size = Vector2((78 if plants else EDGE) + 12 + CARD_SIZE.x * groups.size(), 90)
+	_inset = 78 if show_sun else EDGE
+	tray.size = Vector2(_inset + 12 + CARD_SIZE.x * groups.size(), 90)
 	if choosing:
 		chooser = source.get_node("CardSlotCandidate")
 		source.remove_child(chooser)
@@ -70,7 +75,7 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
 	if not plants:
 		for group: int in range(rules.config.waves.size()): # 波号和细红框在两种界面保持一致。
 			_frame(group)
-	else:
+	elif show_sun:
 		set_amount(rules.config.starting_sun)
 
 
@@ -141,7 +146,7 @@ func set_amount(amount: int) -> void:
 
 ## 返回第 [param index] 格在上层选卡或战斗面板中的矩形。
 func slot(index: int) -> Rect2:
-	return Rect2(position + Vector2((78 if plants else EDGE) + CARD_SIZE.x * index, 10), CARD_SIZE)
+	return Rect2(position + Vector2(_inset + CARD_SIZE.x * index, 10), CARD_SIZE)
 
 
 ## 按 [param reference] 创建原版卡片，并按 [param choosing] 决定上下文。点击始终由上层处理。
@@ -180,6 +185,14 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 ## 把 [param reference] 的战斗卡固定在 [param index] 格，选卡移动由选卡面板管理。
 func place(index: int, reference: ResourceCardReference) -> void:
 	var card := make_card(reference, false) # 复用原版角色图与费用。
+	if index < 10:
+		card.set_shortcut((index + 1) % 10)
+	if not plants:
+		# 僵尸卡的名额底色后加，快捷键必须绘在它上面，并给剩余数量和解锁文字留出独立空间。
+		card.move_child(card.short_cut, -1)
+		var stock: Label = card.get_node("Stock") # 左下角保留与原版植物卡一致的数字位置。
+		stock.position.x = 13
+		stock.size.x = 34
 	cards[index] = card
 	card.position = slot(index).position - position
 
@@ -202,7 +215,7 @@ func refresh(state: Dictionary, rules: LanDefenseRules, selected: int) -> void:
 			var locked: bool = groups[index] > state.wave # 未解锁组不显示虚假的可用数字。
 			var left := rules.remaining(id, state.wave, state.deployed.get(id, 0), state.quota) # 含结转。
 			var stock: Label = card.get_node("Stock") # 小字号用于三字提示。
-			stock.add_theme_font_size_override("font_size", 12 if locked else 14)
+			stock.add_theme_font_size_override("font_size", 11 if locked else 14)
 			stock.text = "未解锁" if locked else "×%d" % left
 			disabled = locked or left <= 0 or state.phase != LanDefenseRules.Phase.Deploying
 			if not locked:

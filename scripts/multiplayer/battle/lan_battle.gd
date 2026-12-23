@@ -24,6 +24,18 @@ var _elapsed := 0.0
 const FIELD_SCENE := preload("res://scenes/multiplayer/lan_front_field.tscn")
 ## 预加载选卡脚本，进入战场前就能解析完整的界面依赖。
 const PICKER := preload("res://scripts/multiplayer/ui/lan_loadout_panel.gd")
+## 开场展示只读取双方已经确认的卡片编号。
+const INTRO := preload("res://scripts/multiplayer/ui/lan_intro.gd")
+## 两端都完成前院和卡片资源加载后才播放开场。
+var _intro: INTRO
+## 本局只响应一次开场通知，迟到的加载回执不会重新播放。
+var _opening := false
+## 本机已经播放完阵营提示，等待房主发布首个可操作帧。
+var _local_finished := false
+## 仅由房主记录本局客机的开场完成回执。
+var _guest_finished := false
+## 每个开场步骤允许的最长真实等待时间点，单位为毫秒，独立于战斗倍速。
+var _load_deadline := 0
 ## 当客机连续收不到快照时停止发送新动作，短时丢包留给下一张完整快照恢复。
 const STALL_SECONDS := 2.0
 ## 两次完整状态同步的目标间隔，单位为游戏秒。
@@ -50,7 +62,7 @@ var _result_ready := false
 @onready var _room: LanRoom = $"../Room"
 ## 操作与显示界面，不参与伤害和胜负计算。
 @onready var _hud: LanBattleHUD = $HUD/BattleHUD
-## 开局选卡时暂时挂在操作层，锁定后销毁。
+## 开局选卡时暂时挂在操作层，双方完成加载后销毁。
 var _picker: PICKER
 ## 此局的前院实例，客机只有地形和展示角色。
 var _field: LanFrontField
@@ -58,12 +70,12 @@ var _field: LanFrontField
 var _rules: LanDefenseRules
 ## 实体编号、捕获和客机插值均限定在当局。
 var _sync: LanFieldSync
-## 收到加载确认或首帧后开始处理操作。
+## 双方完成开场、房主发出首帧后才开始处理操作。
 var _running := false
 ## 终局可靠帧一经接受即停止推进和接收操作。
 var _ended := false
-## 下一帧广播或等待加载的剩余游戏秒数。
-var _wait := LOAD_TIMEOUT
+## 下一帧广播的剩余游戏秒数。
+var _wait := 0.0
 ## 主机已发出或客机已应用的最新完整帧序号。
 var _frame := 0
 ## 客机最新发出或主机最新处理的请求序号，重复请求不执行。
@@ -82,7 +94,7 @@ var _parts: Array[PackedByteArray] = []
 var _missing := 0
 
 
-## 双方独立选卡，只有本机确认后的编号发给房主，尚未确认的草稿不出本机。
+## 双方独立选卡，本机确认后提交编号，双方都锁定后才公开阵容。
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ending_sound.bus = &"SFX"
@@ -130,8 +142,10 @@ func _accept_deck(sender: int, pages: Array) -> void:
 	else:
 		_answer.rpc_id(sender, reason)
 	if _room.active_match.is_ready():
-		_enter_field()
-		_begin_loading.rpc_id(_room.guest_id)
+		var plants := _rules.roster(true) # 只在双方都锁定后公开角色编号。
+		var zombies := _rules.roster(false) # 保留空组，不携带每种可投放次数。
+		_begin_loading.rpc_id(_room.guest_id, _room.match_number, plants, zombies)
+		_begin_loading(_room.match_number, plants, zombies)
 
 
 ## 主机以 [param reason] 返回选卡结果。被拒绝时原页选择保留，可继续调整。
@@ -141,21 +155,14 @@ func _answer(reason: String) -> void:
 		_picker.respond(reason)
 
 
-## 双方阵容都已锁定，客机收到房主命令后才进入前院。
+## 按房主锁定的 [param number] 局植物阵容 [param plants] 和僵尸分组 [param zombies] 同步加载前院。
 @rpc("authority", "call_remote", "reliable")
-func _begin_loading() -> void:
-	if _field == null:
-		_enter_field()
-
-
-## 进入前院前保存本机手牌并移除选卡界面，两端都就绪后才开始计时。
-func _enter_field() -> void:
+func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
+	if _field != null or number != _room.match_number:
+		return
 	print("[LAN] 双方阵容已锁定，正在加载前院")
-	_rules.remember(_picker.plants, _picker.pages)
-	_picker.hide()
-	_picker.queue_free()
-	_hud.show()
-	_hud.set_process_input(true)
+	_rules.remember(true, plants)
+	_rules.remember(false, zombies)
 	_field = FIELD_SCENE.instantiate()
 	_field.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_field.authoritative = _room.is_host
@@ -167,7 +174,6 @@ func _enter_field() -> void:
 		_field.game_para.monster_mode = ConstLevelData.E_MonsterMode.Null
 		_field.game_para.is_zombie_can_home = false
 	add_child(_field)
-	_play_wave(0)
 	for bank: Dictionary in [SoundManager.SFXCharacterMap, SoundManager.SFXBeAttackMap, SoundManager.SFXBulletMap]: # 不同步菜单和结算音效。
 		for entry: Variant in bank.values(): # 随机组展开为单个音频编号。
 			for clip: AudioStream in (entry if entry is Array else [entry]): # 只使用本地预载资源。
@@ -178,19 +184,63 @@ func _enter_field() -> void:
 		_sounds.append(SoundManager.SFXOtherMap[option])
 	if _room.is_host:
 		SoundManager.sfx_played.connect(_remember_sound)
-	_sync = LanFieldSync.new(_field)
+	_sync = LanFieldSync.new(_field, _room.enabled_options)
 	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
 	_hud.command.connect(_send_command)
 	_hud.leave.connect(_room.leave_room, CONNECT_DEFERRED)
 	_hud.rematch.connect(_vote_again)
+	_intro = INTRO.new()
+	$HUD.add_child(_intro)
+	_intro.setup(_rules)
+	_load_deadline = Time.get_ticks_msec() + int(LOAD_TIMEOUT * 1000)
 	if not _room.is_host:
-		_loaded.rpc_id(LanRoom.HOST_ID)
+		_loaded.rpc_id(LanRoom.HOST_ID, number)
 
 
-## 只接受已入房客机的一次加载确认，重复消息不会重启计时。
+## 只接受已入房客机对 [param number] 局的一次加载确认。两端收到同一开始指令后展示阵容。
 @rpc("any_peer", "call_remote", "reliable")
-func _loaded() -> void:
-	if not _room.is_host or _field == null or _running or _ended or multiplayer.get_remote_sender_id() != _room.guest_id:
+func _loaded(number: int) -> void:
+	if not _room.is_host or _field == null or _opening or number != _room.match_number or multiplayer.get_remote_sender_id() != _room.guest_id:
+		return
+	var scenery := _sync.capture() # 仅有开局时静止的小推车等场地物件，无玩家投放数据。
+	_start_intro.rpc_id(_room.guest_id, number, scenery)
+	_start_intro(number, scenery)
+
+
+## 以静态场地 [param scenery] 播放 [param number] 局开场，期间没有可操作的卡槽或运行中的战斗时钟。
+@rpc("authority", "call_remote", "reliable")
+func _start_intro(number: int, scenery: PackedInt32Array) -> void:
+	if _field == null or _opening or number != _room.match_number:
+		return
+	_opening = true
+	if not _room.is_host:
+		_sync.display(scenery, true, 0.0)
+	_load_deadline = Time.get_ticks_msec() + int(LOAD_TIMEOUT * 1000)
+	_picker.hide()
+	_picker.queue_free()
+	await _intro.play(_field, _hud._plants)
+	if not is_inside_tree() or number != _room.match_number:
+		return
+	_intro.queue_free()
+	_local_finished = true
+	if _room.is_host:
+		_try_start()
+	else:
+		_intro_finished.rpc_id(LanRoom.HOST_ID, number)
+
+
+## 房主核验客机对 [param number] 局的开场回执，客机先播完也必须等本机完成。
+@rpc("any_peer", "call_remote", "reliable")
+func _intro_finished(number: int) -> void:
+	if not _room.is_host or not _opening or number != _room.match_number or multiplayer.get_remote_sender_id() != _room.guest_id:
+		return
+	_guest_finished = true
+	_try_start()
+
+
+## 仅房主在两端都结束提示后启动一次布防、天降阳光及战斗快照。
+func _try_start() -> void:
+	if _running or _ended or not _local_finished or not _guest_finished:
 		return
 	_running = true
 	_rules.start(_field)
@@ -202,8 +252,7 @@ func _physics_process(delta: float) -> void:
 	if _ended or _field == null:
 		return
 	if not _running:
-		_wait -= delta
-		if _wait <= 0.0:
+		if Time.get_ticks_msec() >= _load_deadline:
 			_room.leave_room.call_deferred("战场加载超时，已返回大厅。")
 		return
 	if not _room.is_host:
@@ -250,8 +299,15 @@ func _set_pause(player: int) -> void:
 		get_tree().paused = player != 0
 
 
-## 暂停时发生断线或切场景也必须恢复单机和大厅的正常处理。
+## 断线或切场景时停止本局开场音效，并恢复单机和大厅的暂停状态。
 func _exit_tree() -> void:
+	if _opening:
+		# 原版开场提示使用全局音效池；离开本局后不再保留其 Ogg 播放实例。
+		var cue: AudioStream = SoundManager.SFXOtherMap[&"readysetplant"] # 本局开场音频资源。
+		for player: AudioStreamPlayer in SoundManager.sfx_bullet_pool: # 只释放当前仍持有开场音效的播放器，不影响其他音效。
+			if is_instance_valid(player) and player.stream == cue:
+				player.stop()
+				player.stream = null
 	if SoundManager.sfx_played.is_connected(_remember_sound):
 		SoundManager.sfx_played.disconnect(_remember_sound)
 	if _pause_id != 0:
@@ -479,8 +535,11 @@ func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 
 ## 刷新 [param state] 与 [param entities]。终局只冻结本场草坪，房间网络和退出操作继续可用。
 func _show(state: Dictionary, entities: PackedInt32Array) -> void:
-	if _frame == 1:
+	if _hud._state.is_empty():
 		print("[LAN] 开始同步战场")
+		_hud.show()
+		_hud.set_process_input(true)
+		_play_wave(state.wave)
 	if state.phase == LanDefenseRules.Phase.Deploying:
 		_play_wave(state.wave)
 	_hud.refresh(state, entities)
@@ -566,6 +625,7 @@ func _collect(number: int) -> void:
 	if not is_instance_valid(_trophy):
 		return
 	_collected = true
+	SoundManager.bgm_play.stop()
 	_drop.kill()
 	_trophy.play_pickup(get_viewport().get_visible_rect().size * 0.5)
 	await get_tree().create_timer(5.0).timeout

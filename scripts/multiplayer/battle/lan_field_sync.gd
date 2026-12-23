@@ -74,9 +74,17 @@ var _velocity: Dictionary[int, Vector2] = {}
 var _visual_libraries: Dictionary[AnimationLibrary, AnimationLibrary] = {}
 
 
-## [param field] 为本机当前场地，双方使用相同的世界坐标系。
-func _init(field: LanFrontField) -> void:
+## 此局是否显示植物血条，独立于个人设置。
+var _show_plants := false
+## 此局是否显示僵尸本体和护具血条，包括技能召唤的僵尸。
+var _show_zombies := false
+
+
+## [param field] 为本机场地，[param options] 来自锁定的房间，未开启的血条在两端都隐藏。
+func _init(field: LanFrontField, options := PackedStringArray()) -> void:
 	_field = field
+	_show_plants = options.has("plant_hp")
+	_show_zombies = options.has("zombie_hp")
 	if field.authoritative:
 		field.bullets.child_entered_tree.connect(_mark_effect)
 		field.zombie_fell.connect(_record_death)
@@ -94,6 +102,9 @@ func _id(entity: Node2D) -> int:
 	if not entity.has_meta(ID_KEY):
 		entity.set_meta(ID_KEY, _next_id)
 		_next_id += 1
+		if entity is Character000Base and not entity.is_death:
+			# 首次纳入快照就用房间配置覆盖单机偏好，后续掉血仍由原生组件刷新。
+			entity.hp_component.visible = _show_plants if entity is Plant000Base else _show_zombies
 	return entity.get_meta(ID_KEY)
 
 
@@ -122,6 +133,7 @@ func _record_bomb(plant: Plant000Base) -> void:
 
 ## 在 [param zombie] 被移出存活列表时保留动作和姿势，死亡与消失不再等同。
 func _record_death(zombie: Zombie000Base) -> void:
+	zombie.hp_component.hide()
 	var style := zombie.defeat # 爆炸、碾压与普通倒地使用各自的原版表现。
 	if style == Zombie000Base.Defeat.Fall and not zombie.is_can_death_language:
 		style = Zombie000Base.Defeat.Vanish
@@ -167,6 +179,7 @@ func _play_bomb(type_id: int, lane: int, point: Vector2, view: Node2D) -> void:
 
 ## 播放 [param zombie] 的 [param style] 死亡演出；[param variant] 仅对普通僵尸家族生效。
 func _play_death(zombie: Zombie000Base, style: Zombie000Base.Defeat, variant: int) -> void:
+	zombie.hp_component.hide()
 	zombie.process_mode = Node.PROCESS_MODE_PAUSABLE
 	zombie.is_attack = false
 	zombie.is_death = true
@@ -483,6 +496,7 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 		# 展示初始化已经禁用攻击、产光和移动，切换外观标记允许播放战斗姿势。
 		view.is_show = false
 		view.is_idle = false
+		view.hp_component.visible = _show_plants if view is Plant000Base else _show_zombies
 		if view is Plant000Base:
 			view.body.add_child(SceneRegistry.PLANT_START_EFFECT.instantiate())
 	elif view is Sun:
@@ -554,6 +568,14 @@ func _visual_library(source: AnimationLibrary) -> AnimationLibrary:
 	return library
 
 
+## 将 [param value] 和 [param maximum] 写到单机血条 [param bar] 和数字 [param label]。
+## 客机只刷新显示，不写生命组件的属性，避免重复触发死亡、掉甲与技能。
+static func _health_value(bar: ProgressBar, label: Label, value: int, maximum: int) -> void:
+	if maximum > 0 and label.text != str(value):
+		label.text = str(value)
+		bar.set_value_no_signal(float(value) / maximum)
+
+
 ## 根据 [param data] 中 [param offset] 处的生命值与动作标记校正 [param view]，不调用伤害接口。
 func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	# 同一整数打包攻击、技能、携带物和减速标记。
@@ -562,6 +584,9 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	var skill := (flags & Motion.Skill) != 0 # 兵种或植物专属动作。
 	var changed := (flags & Motion.Changed) != 0 # 携带物变化或攻击方向。
 	if view is Plant000Base:
+		if _show_plants:
+			var hp := view.hp_component as HpComponent # 效果仅用于客机的场上植物，手持和预览不显示。
+			_health_value(hp.progress_bar_hp, hp.label_hp, data[offset + Slot.HP], hp.max_hp)
 		var bitten := (flags & Motion.Bitten) != 0 # 同一次啃咬只播放一次。
 		if bitten and not view.get_meta(&"lan_bitten", false):
 			view.body.body_light()
@@ -577,6 +602,13 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 		var armor := data[offset + Slot.ARMOR]
 		var shield := data[offset + Slot.SHIELD] # 二类护具与头盔分开更新。
 		var health := data[offset + Slot.HP] - armor - shield # 扣除两种防具后的本体血量。
+		if _show_zombies:
+			var hp := view.hp_component as HpComponentZombie # 与房主一样分开显示本体和两类护具。
+			_health_value(hp.progress_bar_hp, hp.label_hp, health, hp.max_hp)
+			hp.armor_1_control.visible = armor > 0
+			hp.armor_2_control.visible = shield > 0
+			_health_value(hp.progress_bar_hp_armor_1, hp.label_hp_armor_1, armor, hp.max_hp_armor1)
+			_health_value(hp.progress_bar_hp_armor_2, hp.label_hp_armor_2, shield, hp.max_hp_armor2)
 		view.hp_stage_change_component.judge_body_change(health)
 		view.hp_stage_change_component.judge_body_change_armor(armor, health)
 		view.hp_stage_change_component.judge_body_change_armor(shield, health, true, false)

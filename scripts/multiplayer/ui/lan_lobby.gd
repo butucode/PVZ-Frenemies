@@ -42,6 +42,12 @@ var _battle: Node
 @onready var _ready_button: Button = %ReadyButton
 ## 根据当前阶段返回主菜单、取消连接或离开房间。
 @onready var _back: Button = $Board/Back
+## 建房入口及房主等待区共用的房间设置按钮。
+@onready var _options: Button = $Board/Options
+## 从单机控制台取出的背景与关闭按钮，独立于个人配置服务。
+var _console: Control
+## 按房间选项编号索引复选框，每次打开时读取本房间的值。
+var _switches: Dictionary[String, CheckBox] = {}
 
 
 ## 填充地址列表并连接本地操作。只有主动创建或加入房间才会打开网络连接。
@@ -54,11 +60,63 @@ func _ready() -> void:
 	_remote_ip.text_submitted.connect(_join_from_input)
 	_ready_button.pressed.connect(_toggle_ready)
 	_back.pressed.connect(_go_back)
+	_build_console()
+	_options.pressed.connect(_open_console)
 	%CopyAddress.pressed.connect(_copy_address)
 	_room.room_changed.connect(_refresh)
 	_room.factions_assigned.connect(_enter_battle)
 	SoundManager.setup_ui_start_menu_sound(self)
 	_refresh()
+
+
+## 在入树前移除原控制台的单机脚本和信号接收者，仅复用背景、字体、复选框与关闭按钮。
+func _build_console() -> void:
+	var source := preload("res://scenes/main/control_canvas_layer.tscn").instantiate() # 不让单机控制台执行初始化。
+	_console = source.get_node("OptionBG")
+	source.remove_child(_console)
+	source.free()
+	var columns: HBoxContainer = _console.get_node("HBoxContainer") # 沿用原控制台的排版区域。
+	var section: VBoxContainer = columns.get_child(0) # 当前只有一组房间开关。
+	var template: CheckBox = section.get_node("CheckBox5") # 以原版血量选项为样式模板。
+	columns.get_child(1).free()
+	section.remove_child(template)
+	for child: Node in section.get_children(): # 单机的全屏、自动拾取等设置不进入房间。
+		child.free()
+	for key: String in LanRoom.OPTION_LABELS: # 新增开关只需在房间层登记并实现对应的战斗逻辑。
+		var box := template.duplicate(0) as CheckBox # 独立控件，不复制单机信号。
+		box.text = LanRoom.OPTION_LABELS[key]
+		box.tooltip_text = box.text
+		box.toggled.connect(_toggle_option.bind(key))
+		section.add_child(box)
+		_switches[key] = box
+	template.free()
+	_console.get_node("Label").text = "对战选项"
+	_console.get_node("TextureButton").pressed.connect(_close_console)
+	_console.hide()
+	var layer := CanvasLayer.new() # 隔离大厅石质按钮主题，保持单机复选框的透明背景。
+	add_child(layer)
+	layer.add_child(_console)
+
+
+## 每次从房间重新读取开关，重建房间时不会沿用旧复选框的状态。
+func _open_console() -> void:
+	if not _room.can_edit_options():
+		return
+	for key: String in _switches: # 回填不触发网络发布。
+		_switches[key].set_pressed_no_signal(_room.enabled_options.has(key))
+	$Board.hide()
+	_console.show()
+
+
+## 将 [param key] 的新状态 [param enabled] 即时交给房间验证和同步。
+func _toggle_option(enabled: bool, key: String) -> void:
+	_room.set_option(key, enabled)
+
+
+## 关闭控制台并恢复建房或等待界面。
+func _close_console() -> void:
+	_console.hide()
+	$Board.show()
 
 
 ## 收到房主确认的 [param _plant_player_id] 和 [param _zombie_player_id] 后切换到玩法场景。
@@ -157,7 +215,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		_go_back()
+		if _console.visible:
+			_close_console()
+		else:
+			_go_back()
 
 
 ## 根据房间完整状态刷新入口、席位与提示，重连时不沿用上一局的准备或阵营显示。
@@ -166,6 +227,10 @@ func _refresh() -> void:
 		_exit_battle()
 	# 建连期间保留地址供核对，锁定重复提交，只允许取消。
 	var connecting := _room.phase == LanRoom.Phase.Connecting
+	_options.visible = _room.phase == LanRoom.Phase.Offline or (_room.is_host and _room.phase == LanRoom.Phase.Waiting)
+	_options.disabled = not _room.can_edit_options()
+	if _console.visible and _options.disabled:
+		_close_console()
 	_setup.visible = _room.phase == LanRoom.Phase.Offline or connecting
 	_seats.visible = not _setup.visible
 	_host.disabled = connecting

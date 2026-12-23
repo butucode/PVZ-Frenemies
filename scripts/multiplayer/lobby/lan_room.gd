@@ -21,12 +21,17 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 10
+const PROTOCOL_VERSION: int = 11
+## 房间开关的稳定编号与控制台文字。只有登记的开关可同步，未开启的项目默认关闭。
+const OPTION_LABELS := {"plant_hp": "显示植物血量", "zombie_hp": "显示僵尸血量"}
 ## 建连和入房确认的最长等待秒数，防止无响应的连接一直占用房间。
 const JOIN_TIMEOUT: float = 10.0
 
 ## 在房间场景中指定玩法，网络层不依赖经典模式的波次和卡牌类型。
 @export var mode_config: BattleModeConfig
+
+## 本房间启用的开关，连同阵营一起锁定，再战沿用，关闭房间即清空。
+var enabled_options := PackedStringArray()
 
 ## 界面读取的本地房间阶段。
 var phase: Phase = Phase.Offline
@@ -194,6 +199,23 @@ func _reject_join() -> void:
 		leave_room("双方版本或玩法配置不一致，请使用相同的游戏和配置。")
 
 
+## 建房前可预设选项，建房后仅未准备的房主能调整，客机始终以房主发布的状态为准。
+func can_edit_options() -> bool:
+	return phase == Phase.Offline or (is_host and phase == Phase.Waiting and not host_ready)
+
+
+## 按 [param enabled] 切换已注册的 [param key]。只有实际变更才通知当前客机，不写单机配置。
+func set_option(key: String, enabled: bool) -> void:
+	if not can_edit_options() or not OPTION_LABELS.has(key) or enabled_options.has(key) == enabled:
+		return
+	if enabled:
+		enabled_options.append(key)
+	else:
+		enabled_options.remove_at(enabled_options.find(key))
+	if guest_id != 0:
+		_publish()
+
+
 ## 仅在双方已入房且未抽签时接受本机的 [param ready_state]，客机等待房主回传确认。
 func set_local_ready(ready_state: bool) -> void:
 	if phase != Phase.Waiting or guest_id == 0:
@@ -232,22 +254,26 @@ func _resolve_ready() -> void:
 
 ## 房主向唯一的客机可靠发送完整状态，本地直接刷新，不重复执行远程调用。
 func _publish() -> void:
-	_receive_room.rpc_id(guest_id, guest_id, host_name, guest_name, host_ready, guest_ready, plant_id, match_number)
+	_receive_room.rpc_id(guest_id, guest_id, host_name, guest_name, host_ready, guest_ready, plant_id, match_number, enabled_options)
 	_notify_state()
 
 
 ## 客机只应用房主确认的席位 [param id]、昵称 [param host_label] 和 [param guest_label]、
 ## 准备状态 [param host_confirmed] 和 [param guest_confirmed]、植物方编号 [param defender] 及局号 [param number]。
-## 编号为 0 表示还在等待准备，分配完成后忽略迟到的房间消息。
+## [param options] 仅携带已开启的房间选项，分配阵营后忽略迟到的房间消息。
 @rpc("authority", "call_remote", "reliable")
 func _receive_room(id: int, host_label: String, guest_label: String, host_confirmed: bool,
-		guest_confirmed: bool, defender: int, number: int) -> void:
+		guest_confirmed: bool, defender: int, number: int, options: PackedStringArray) -> void:
 	if is_host or phase not in [Phase.Connecting, Phase.Waiting] or id != _api.get_unique_id():
 		return
 	if defender not in [0, HOST_ID, id] or (defender != 0) != (host_confirmed and guest_confirmed):
 		return
 	_timeout.stop()
 	checking_rules = false
+	enabled_options.clear()
+	for key: String in OPTION_LABELS: # 只接受双方版本支持的房间开关。
+		if options.has(key):
+			enabled_options.append(key)
 	guest_id = id
 	host_name = _display_name(host_label)
 	guest_name = _display_name(guest_label)
@@ -356,6 +382,7 @@ func _close() -> void:
 	if peer != null:
 		peer.close()
 	_clear_seats()
+	enabled_options.clear()
 	host_name = ""
 	address = ""
 	_nickname = ""
