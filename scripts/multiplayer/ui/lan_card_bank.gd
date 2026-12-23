@@ -204,16 +204,20 @@ func warn_candidate(card: Card, blocked: bool) -> void:
 	mask.value = 1.0
 	mask.show()
 	if blocked and card.has_node("Stock"):
-		var stock: Label = card.get_node("Stock") # 与战斗未解锁文字使用相同的数量栏和字号。
-		stock.text = "不适用"
-		stock.add_theme_font_size_override("font_size", 11)
-		return
+		var stock: Label = card.get_node("Stock") # 禁选兵种不显示可投放数量。
+		stock.text = ""
+		# 名额底板晚于原卡灰罩创建；禁选时将灰罩提升到名额区上方，使整张卡与植物遮罩一致。
+		if mask.get_index() < stock.get_index():
+			card.move_child(mask, stock.get_index())
+	var text := "不适用" if blocked else "不推荐" # 两个阵营共用顶部醒目提示，只区分语义。
 	if card.has_node("CandidateWarning"):
-		card.get_node("CandidateWarning").show()
+		var existing: Label = card.get_node("CandidateWarning") # 已存在的提示只需更新内容和可见性。
+		existing.text = text
+		existing.show()
 		return
-	var warning := Label.new() # 植物顶部的提示字，不覆盖原费用栏。
+	var warning := Label.new() # 共用顶部提示样式，不覆盖费用或数量栏。
 	warning.name = "CandidateWarning"
-	warning.text = "不推荐"
+	warning.text = text
 	warning.position = Vector2(0, 1)
 	warning.size = Vector2(CARD_SIZE.x, 17)
 	warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
