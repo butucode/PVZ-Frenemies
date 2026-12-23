@@ -4,12 +4,18 @@ class_name LanFrontField
 
 ## 仅房主接收真实进屋检测，交给当前玩法判胜。
 signal house_breached
+## 房主在 [param zombie] 仍保有动画和部件时记录死亡表现。
+signal zombie_fell(zombie: Zombie000Base)
+## [param plant] 的原生爆炸组件实际触发，铲除和未出土的雷不会误报。
+signal detonated(plant: Plant000Base)
 
 ## 最后一只敌人倒下的世界位置，极端情况下以草坪中央作为初始值。
 var last_fall := Vector2(400, 315)
 ## 进屋者只用于终局镜头，不改变原僵尸的碰撞和计数归属。
 var intruder: Zombie000Base
 
+## 客机最新快照中每格的植物展示节点，供铲子和预览查询，不写入单机格子。
+var plant_views: Dictionary[Vector2i, Plant000Base] = {}
 ## 入树前由战场设置，仅房主创建能参与碰撞和伤害结算的角色。
 var authoritative: bool = false
 
@@ -32,6 +38,9 @@ func _ready() -> void:
 	# 战场不产生单机金币、花园植物或关卡进度。
 	EventBus.unsubscribe("create_coin", drop_item_manager.dim_coin.create_coin)
 	EventBus.unsubscribe("create_garden_plant", drop_item_manager.dim_garden_plant.create_garden_plant)
+	bombs.child_entered_tree.connect(_keep_effect)
+	for row: ZombieRow in zombie_manager.all_zombie_rows: # 终局只冻结逻辑，已经抛出的部件可继续落地。
+		row.child_entered_tree.connect(_keep_effect)
 	if not authoritative:
 		return
 	EventBus.subscribe("zombie_go_home", _on_breach)
@@ -49,6 +58,12 @@ func begin() -> void:
 		day_suns_manager.start_day_sun()
 
 
+## [param effect] 是已经脱离战斗的特效。跟随全局暂停，终局冻结草坪时仍可播放。
+func _keep_effect(effect: Node) -> void:
+	if effect is BombEffectBase or effect is ZombieDropBase or effect is CharredComponent or effect is ZombieDeathBomb:
+		effect.process_mode = PROCESS_MODE_PAUSABLE
+
+
 ## 记录 [param unit] 的死亡回调，跟踪奖杯真实掉落位置。
 func _watch_zombie(unit: Node) -> void:
 	if unit is Zombie000Base and not unit.signal_character_death.is_connected(_remember_fall.bind(unit)):
@@ -59,6 +74,7 @@ func _watch_zombie(unit: Node) -> void:
 func _remember_fall(zombie: Zombie000Base) -> void:
 	if not zombie.is_hypno:
 		last_fall = zombie.global_position
+		zombie_fell.emit(zombie)
 
 
 ## 仅允许场上仍存活的敌方 [param zombie] 触发进屋，避开单机失败演出及重开写档。
@@ -76,6 +92,17 @@ func _prepare_sun(item: Node) -> void:
 		item.get_node("Button").disabled = true
 
 
+## 返回 [param index] 对应的可见植物，越界、空位和待移除的对象都返回空。
+func plant_for_preview(index: Vector2i) -> Plant000Base:
+	if not valid_cell(index):
+		return null
+	var cell: PlantCell = plant_cell_manager.all_plant_cells[index.x][index.y] # 房主直接查询本局草坪。
+	var plant: Variant = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm] if authoritative else plant_views.get(index) # 客机读镜像。
+	if not is_instance_valid(plant) or plant.is_death or plant.is_queued_for_deletion():
+		return null
+	return plant
+
+
 ## 主机将 [param plant_type] 种到 [param cell_index] 对应的零基行列，非法或已占用时不扣费。
 func plant_at(plant_type: CharacterRegistry.PlantType, cell_index: Vector2i) -> bool:
 	if not authoritative or not zombie_manager.is_game_running() or not valid_cell(cell_index):
@@ -85,7 +112,13 @@ func plant_at(plant_type: CharacterRegistry.PlantType, cell_index: Vector2i) -> 
 	var condition: ResourcePlantCondition = CharacterRegistry.PlantInfo[plant_type][CharacterRegistry.PlantInfoAttribute.PlantConditionResource] # 本种植物的地形和占用要求。
 	if not condition.judge_is_can_plant(cell, plant_type):
 		return false
-	return cell.create_plant(plant_type) != null
+	var plant := cell.create_plant(plant_type) as Plant000Base # 只监听实际成功种下的角色。
+	if plant == null:
+		return false
+	var bomb := plant.get_node_or_null("BombComponent") as BombComponentBase # 使用爆炸信号，避免按消失位置猜测。
+	if bomb != null:
+		bomb.signal_bomb_once.connect(detonated.emit.bind(plant), CONNECT_ONE_SHOT)
+	return true
 
 
 ## 主机仅接受 [param lane] 行号；[param zombie_type] 在该行右侧的场景出生点入场，成功返回 true。

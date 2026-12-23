@@ -5,8 +5,8 @@ extends Control
 const NATIVE := preload("res://scenes/card_slot/card_slot_norm.tscn")
 ## 卡片在单机卡槽中的宽度及高度。
 const CARD_SIZE := Vector2(50, 70)
-## 候选板三块红框的纵向间距，单位为画布像素。
-const ROW_STEP := 146
+## 无资源牌的僵尸栏仅保留原木框边缘，左上卡片与候选列对齐。
+const EDGE := 14
 ## 组框下方的波号字体。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 ## 单机出战栏和资源数字。
@@ -15,7 +15,7 @@ var tray: PanelContainer
 var chooser: TextureRect
 ## 固定槽位上的实际卡片，未选位置为空。
 var cards: Array[Card] = []
-## 当前阵营，植物保留阳光标牌，僵尸改用兵种头像。
+## 只有植物方保留阳光图标、数字与收取落点。
 var plants := false
 ## 固定槽位对应的解锁波次，植物全部为 0。
 var groups := PackedInt32Array()
@@ -43,7 +43,15 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
 				list.add_child(placeholder.duplicate())
 			groups.append(group)
 	cards.resize(groups.size())
-	tray.size = Vector2(90 + 50 * groups.size(), 90)
+	if not plants:
+		tray.get_node("SunLabelControl").free()
+		var wood := tray.get_theme_stylebox("panel").duplicate() as StyleBoxTexture # 仅裁切本局背景，保留原有九宫格拉伸。
+		var texture_size := wood.texture.get_size() # 避开资源图标，使用卡片区自带的左边框。
+		var cut := 70 # 从原图分隔木条处裁切，完整去掉阳光铭牌。
+		wood.region_rect = Rect2(cut, 0, texture_size.x - cut, texture_size.y)
+		wood.texture_margin_left = EDGE
+		tray.add_theme_stylebox_override("panel", wood)
+	tray.size = Vector2((78 if plants else EDGE) + 12 + CARD_SIZE.x * groups.size(), 90)
 	if choosing:
 		chooser = source.get_node("CardSlotCandidate")
 		source.remove_child(chooser)
@@ -60,22 +68,10 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
 		add_child(chooser)
 	ignore_input(tray)
 	if not plants:
-		# 头像取自首张普通僵尸卡，用于区别于植物方的阳光。
-		var avatar := AllCards.create_static_preview(ResourceCardReference.create(ResourceCardReference.CardType.Zombie, 1))
-		var cover := Panel.new() # 覆盖原阳光标志，保留原卡槽边缘。
-		var style := StyleBoxFlat.new() # 深色圆底。
-		style.bg_color = Color("#472413")
-		style.set_corner_radius_all(25)
-		cover.add_theme_stylebox_override("panel", style)
-		cover.position = Vector2(13, 8)
-		cover.size = Vector2(51, 51)
-		cover.mouse_filter = MOUSE_FILTER_IGNORE
-		add_child(cover)
-		avatar.position = Vector2(25, 25)
-		cover.add_child(avatar)
 		for group: int in range(rules.config.waves.size()): # 波号和细红框在两种界面保持一致。
 			_frame(group)
-	set_amount(rules.config.starting_sun if plants else (0 if choosing else rules.config.waves[0].quota))
+	else:
+		set_amount(rules.config.starting_sun)
 
 
 ## 禁止 [param node] 及其子控件自行消耗指针事件，统一由联机操作层按真实卡槽判定。
@@ -114,8 +110,8 @@ func _frame(group: int) -> void:
 	titles.append(label)
 
 
-## 在候选板画出 [param group] 的横向分区，标题与上方对应，左上方留出卡面间距。
-func frame_candidates(group: int) -> void:
+## 在 [param board] 的 [param bounds] 内画出 [param group] 的分区，标题和候选随同一容器滚动。
+func frame_candidates(board: Control, group: int, bounds: Rect2) -> void:
 	var frame := Panel.new() # 分区框不拦截候选卡点击。
 	var style := StyleBoxFlat.new() # 保留原版木板纹理。
 	style.draw_center = false
@@ -123,8 +119,8 @@ func frame_candidates(group: int) -> void:
 	style.set_corner_radius_all(6)
 	style.border_color = Color("#d33922")
 	frame.add_theme_stylebox_override("panel", style)
-	frame.position = Vector2(9, 14 + group * ROW_STEP)
-	frame.size = Vector2(447, ROW_STEP - 7)
+	frame.position = bounds.position
+	frame.size = bounds.size
 	var label := Label.new() # 小标题独立于卡片，不随选择变暗。
 	label.text = titles[group].text
 	label.position = Vector2(7, 4)
@@ -135,17 +131,17 @@ func frame_candidates(group: int) -> void:
 	label.add_theme_constant_override("outline_size", 4)
 	frame.add_child(label)
 	ignore_input(frame)
-	chooser.add_child(frame)
+	board.add_child(frame)
 
 
-## [param amount] 为本人的阳光、选卡时已选种数或战斗时累计可投放名额。
+## 仅植物方更新阳光槽中的 [param amount]。
 func set_amount(amount: int) -> void:
 	tray.get_node("SunLabelControl/CurrSunValue").text = str(amount)
 
 
 ## 返回第 [param index] 格在上层选卡或战斗面板中的矩形。
 func slot(index: int) -> Rect2:
-	return Rect2(position + Vector2(78 + CARD_SIZE.x * index, 10), CARD_SIZE)
+	return Rect2(position + Vector2((78 if plants else EDGE) + CARD_SIZE.x * index, 10), CARD_SIZE)
 
 
 ## 按 [param reference] 创建原版卡片，并按 [param choosing] 决定上下文。点击始终由上层处理。
@@ -190,7 +186,8 @@ func place(index: int, reference: ResourceCardReference) -> void:
 
 ## 根据 [param state] 的权威资源、[param rules] 的累计次数和 [param selected] 选中位刷新卡片。
 func refresh(state: Dictionary, rules: LanDefenseRules, selected: int) -> void:
-	set_amount(state.sun if plants else state.quota)
+	if plants:
+		set_amount(state.sun)
 	for group: int in range(titles.size()): # 只高亮已开放的组。
 		titles[group].modulate = Color("#ffde72") if group <= state.wave else Color("#c3bab3")
 	for index: int in range(cards.size()): # 留空的格子没有遮罩。

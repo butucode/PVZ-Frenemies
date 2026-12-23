@@ -13,6 +13,18 @@ const LAWN := preload("res://assets/image/background/background1.jpg")
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 ## 单机种子栏及选卡板的联机适配器。
 const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
+## 候选行宽沿用单机八列，行高包含一像素间隔。
+const COLUMNS := 8
+## 候选卡左上角之间的水平和垂直间距。
+const STEP := Vector2(55, 71)
+## 仅在僵尸选卡使用，底部操作按钮不参与滚动。
+var _scroll: ScrollContainer
+## 按首次解锁波次排布的候选卡和红框。
+var _board: Control
+## 每个组的首张卡在候选内容中的位置，单位为像素。
+var _starts := PackedVector2Array()
+## 组内第一张在候选池中的下标。
+var _first := PackedInt32Array()
 ## 本人的防守身份来自房间抽签。
 var plants := false
 ## 按分组保存有序编号，僵尸同时锁定三组，植物只选一组。
@@ -48,19 +60,21 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	for group: int in range(1 if plants else rules.config.waves.size()): # 同屏展示全部候选。
 		pages.append(PackedInt32Array())
 		_pool.append_array(rules.pool(plants, group))
+	if not plants:
+		_layout_groups()
 	for index: int in range(_pool.size()): # 实例化可供选择的卡片。
 		# 本地引用只携带所属阵营与候选编号。
 		var ref := ResourceCardReference.create(ResourceCardReference.CardType.Plant if plants else ResourceCardReference.CardType.Zombie, _pool[index])
 		var card := _bank.make_card(ref, true) # 候选始终原位，选中后变暗。
-		card.position = _area(index).position - _bank.position
-		if not plants:
+		if plants:
+			card.position = _area(index).position - _bank.position
+		else:
+			card.reparent(_board, false)
+			card.position = _candidate_position(index)
 			var group := rules.config.group_for(_pool[index]) # 兵种首次可用的波次。
 			var wave := rules.config.waves[group] # 候选与上栏都显示首次解锁时的数量。
 			card.get_node("Stock").text = "×%d" % wave.get_rule(_pool[index]).capacity(wave.quota)
 		_candidates.append(card)
-	if not plants:
-		for group: int in range(pages.size()): # 分区标题放在候选行上方。
-			_bank.frame_candidates(group)
 	# 按钮使用原生按下效果，点击候选由面板处理。
 	_bank.chooser.mouse_filter = MOUSE_FILTER_IGNORE
 	_bank.chooser.get_node("CancalCardButton").position = Vector2(20, 467)
@@ -68,13 +82,44 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	queue_redraw()
 
 
-## 返回 [param index] 候选的屏幕位置，植物每行八张，僵尸按首次解锁分行。
+## 按实际候选数量排版，区内多一行就增长一行，最后一组超出底板时启用纵向滚动。
+func _layout_groups() -> void:
+	_scroll = ScrollContainer.new()
+	_scroll.position = Vector2(0, 14)
+	_scroll.size = Vector2(465, 441)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.mouse_filter = MOUSE_FILTER_PASS
+	_bank.chooser.add_child(_scroll)
+	_board = Control.new()
+	_board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_board.mouse_filter = MOUSE_FILTER_IGNORE
+	_scroll.add_child(_board)
+	var top := 0.0 # 当前分区上边缘。
+	var first := 0 # 当前组首张在候选池中的下标。
+	for group: int in range(pages.size()): # 按首次解锁的兵种数量计算，和出战格数量无关。
+		var count := _rules.pool(false, group).size() # 本波可供选择的所有新兵种。
+		var rows := ceili(float(count) / COLUMNS) # 空组仍显示波号。
+		var height := 36.0 + STEP.y * rows # 标题 31 像素，下边缘保留 5 像素。
+		_bank.frame_candidates(_board, group, Rect2(9, top, 446, height))
+		_starts.append(Vector2(14, top + 31))
+		_first.append(first)
+		first += count
+		top += height + 7.0
+	_board.custom_minimum_size = Vector2(0, top - 7.0)
+
+
+## 返回 [param index] 在滚动内容内的起点，僵尸按组换行。
+func _candidate_position(index: int) -> Vector2:
+	var group := _rules.config.group_for(_pool[index]) # 首次解锁波次。
+	var offset := index - _first[group] # 组内序号。
+	return _starts[group] + Vector2(offset % COLUMNS, floori(float(offset) / COLUMNS)) * STEP
+
+
+## 返回 [param index] 候选的屏幕位置，点击、飞入及撤回共用相同坐标。
 func _area(index: int) -> Rect2:
 	if plants:
-		return Rect2(147 + index % 8 * 55, 132 + floori(index / 8.0) * 71, 50, 70)
-	var group := _rules.config.group_for(_pool[index]) # 同组从左到右排列。
-	var first := _pool.find(_rules.pool(false, group)[0]) # 本行第一种兵。
-	return Rect2(147 + (index - first) * 55, 132 + group * BANK.ROW_STEP, 50, 70)
+		return Rect2(Vector2(147, 132) + Vector2(index % COLUMNS, floori(float(index) / COLUMNS)) * STEP, BANK.CARD_SIZE)
+	return Rect2(_board.global_position + _candidate_position(index), BANK.CARD_SIZE)
 
 
 ## 使用 [param reason] 显示主机或本地校验结果；空字符串表示成功锁定。
@@ -130,7 +175,7 @@ func _toggle(id: int) -> void:
 func _move_card(id: int, slot_index: int) -> void:
 	var source := _pool.find(id) # 原候选位置不随上栏顺序变化。
 	var candidate := _candidates[source] # 下方保留的底卡。
-	var home := candidate.position # 相对卡槽节点的坐标。
+	var home := _area(source).position - _bank.position # 考虑候选区的滚动偏移。
 	if not _moving.has(id):
 		var copy := _bank.make_card(candidate.card_reference, true) # 本轮选卡只创建一次。
 		copy.position = home
@@ -159,11 +204,9 @@ func _move_card(id: int, slot_index: int) -> void:
 ## 只移动归属格发生变化的角色，撤销时同组后续卡片依次左移。
 func _refresh() -> void:
 	_message = ""
-	var total := 0 # 已选择的不同僵尸种类数，与战斗名额分开。
 	for group: int in range(pages.size()): # 每组从本组首格开始补位。
 		var start := _bank.groups.find(group) # 分组固定起点。
 		var chosen: PackedInt32Array = pages[group] # 组内按选择先后排序。
-		total += chosen.size()
 		for offset: int in range(_bank.groups.count(group)): # 未使用的位置保持空白。
 			var index := start + offset # 全栏的物理格子。
 			var old := _bank.cards[index] # 之前占据该格的角色。
@@ -178,8 +221,6 @@ func _refresh() -> void:
 			if id >= 0:
 				_move_card(id, index)
 				_bank.cards[index] = _moving[id]
-	if not plants:
-		_bank.set_amount(total)
 	queue_redraw()
 
 
@@ -200,6 +241,8 @@ func _gui_input(event: InputEvent) -> void:
 		if _bank.cards[index] != null and _bank.slot(index).has_point(event.position):
 			_toggle(_bank.cards[index].card_reference.content_id)
 			return
+	if not plants and not _scroll.get_global_rect().has_point(event.position):
+		return
 	for index: int in range(_pool.size()): # 候选点击选择或取消。
 		if _area(index).has_point(event.position):
 			_toggle(_pool[index])

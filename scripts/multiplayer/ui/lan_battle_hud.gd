@@ -47,6 +47,14 @@ var _state: Dictionary = {}
 var _entities := PackedInt32Array()
 ## 固定卡槽中的引用，null 表示空槽。
 var _cards: Array[ResourceCardReference] = []
+## 最近一次指针事件在本层的坐标；同步帧刷新预览时不重新查询系统鼠标。
+var _pointer := Vector2.ZERO
+## 植物方随鼠标移动的单机卡片静态图。
+var _held: Node2D
+## 单机铲子随鼠标移动时的实际图形。
+var _spade: RealShovel
+## 当前高亮的预铲目标，移出格子或取消时恢复。
+var _highlight: Plant000Base
 ## 选卡时的落点虚影，切换卡牌及取消选择时回收。
 var _preview: Node2D
 ## 已选卡槽下标，-1 代表空手，铲子使用 [constant TOOL]。
@@ -57,16 +65,7 @@ var _selected := -1:
 		_selected = value
 		if not _state.is_empty():
 			bank.refresh(_state, _rules, value)
-		if is_instance_valid(_preview):
-			_preview.hide()
-			_preview.queue_free()
-			_preview = null
-		if _selected >= 0:
-			_preview = AllCards.create_static_preview(_cards[_selected])
-			_preview.modulate.a = 0.62
-			_preview.scale = Vector2.ONE * (1.85 if _plants else 2.1)
-			add_child(_preview)
-			_position_preview()
+		_change_hand()
 ## 仅本机可见的操作反馈。
 var _notice := ""
 ## 操作反馈消失的本机时间，单位为毫秒。
@@ -94,6 +93,12 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	_field = field
 	_rules = rules
 	_plants = plants
+	_pointer = get_local_mouse_position()
+	if not plants:
+		# 原版出生标记在屏幕右侧之外。只平移进攻方镜头，保留与房主相同的出生点和行走距离。
+		var spawn := field.zombie_manager.all_zombie_rows[0].zombie_create_position # 前院各行共享出生横坐标。
+		field.camera_2d.global_position.x = maxf(field.camera_2d.global_position.x, spawn.global_position.x - size.x + 84.0)
+		field.camera_2d.force_update_scroll()
 	_cards = _rules.slots(plants)
 	add_child(bank)
 	bank.setup(rules, plants, false)
@@ -105,6 +110,11 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	shovel.position = SHOVEL.position
 	shovel.visible = plants
 	BANK.ignore_input(shovel)
+	_spade = field.get_node("CanvasLayerTemp/RealShovel")
+	_spade.reparent(self, false)
+	_spade.z_index = 3
+	_spade.set_process(false) # 与虚影共用同一指针事件，避免多视口下使用窗口外的坐标。
+	_spade.change_is_using(false)
 	flags = preload("res://scenes/ui/flag_progress_bar.tscn").instantiate()
 	add_child(flags)
 	flags.position = Vector2(890, 567)
@@ -168,6 +178,8 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 		return
 	if state.pause_id != 0 or menu.page != MENU.Page.Closed:
 		_selected = -1
+	if _selected != -1:
+		_position_preview()
 	menu.set_pause(state.pause_id != 0, state.pause_id == multiplayer.get_unique_id(), state.pause_left)
 	bank.refresh(state, _rules, _selected)
 	# 波次进度只显示开放阶段，不展示任何投放数字。
@@ -223,6 +235,7 @@ func _select(index: int) -> void:
 			tell("该兵种当前名额已用完")
 			return
 		_selected = -1 if _selected == index else index
+		SoundManager.play_other_SFX("tap2" if _selected == -1 else "seedlift")
 		queue_redraw()
 
 
@@ -230,6 +243,7 @@ func _select(index: int) -> void:
 func _input(event: InputEvent) -> void:
 	if _state.is_empty() or _finished() or not event is InputEventKey or not event.pressed or event.echo:
 		return
+	_pointer = get_local_mouse_position()
 	if event.keycode == KEY_ESCAPE:
 		if _selected != -1:
 			_selected = -1
@@ -249,12 +263,16 @@ func _input(event: InputEvent) -> void:
 
 ## 将鼠标 [param event] 转换为操作意图。右键取消，左键优先拾取阳光，其次使用选中的卡。
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_pointer = event.position
 	if event is InputEventMouseMotion:
 		_position_preview()
 		queue_redraw()
 	if not event is InputEventMouseButton or not event.pressed:
 		return
 	if event.button_index == MOUSE_BUTTON_RIGHT:
+		if _selected != -1:
+			SoundManager.play_other_SFX("tap2")
 		_selected = -1
 		queue_redraw()
 	elif event.button_index == MOUSE_BUTTON_LEFT:
@@ -273,7 +291,6 @@ func _click(point: Vector2) -> void:
 	if _plants:
 		if SHOVEL.has_point(point):
 			_selected = -1 if _selected == TOOL else TOOL
-			SoundManager.play_other_SFX("shovel")
 			queue_redraw()
 			return
 		# 从后向前选择最上层的阳光，同一编号只能在主机结算一次。
@@ -289,9 +306,13 @@ func _click(point: Vector2) -> void:
 	var target := _field.hit_cell(point, not _plants)
 	if target.x >= 0:
 		if _selected == TOOL:
+			if _field.plant_for_preview(target) == null:
+				return
 			_selected = -1
 			command.emit(Action.Shovel, 0, target, _state.wave)
 			queue_redraw()
+			return
+		if _plants and not _can_preview(target):
 			return
 		# 发送前收起卡片，以免同步返回的结果又改变选中下标。
 		var id := _cards[_selected].content_id
@@ -300,17 +321,83 @@ func _click(point: Vector2) -> void:
 		queue_redraw()
 
 
-## 预览植物格子或目标行的入场方向，实际出生点及格子占用由主机确认。
+## 复用单机手持静态图的原始比例和半透明落点。切换手持物时一并清理上一次预铲高亮。
+func _change_hand() -> void:
+	_set_highlight(null)
+	for visual: Node2D in [_held, _preview]: # 已有的随鼠标图和落点虚影。
+		if is_instance_valid(visual):
+			visual.hide()
+			visual.queue_free()
+	_held = null
+	_preview = null
+	if not is_instance_valid(_spade):
+		return
+	_spade.change_is_using(_selected == TOOL)
+	shovel.get_node("Shovel").visible = _selected != TOOL
+	if _selected == TOOL:
+		SoundManager.play_other_SFX("shovel")
+	elif _selected >= 0:
+		var art := AllCards.create_static_preview(_cards[_selected]) # 使用独立副本，保持模板不变。
+		if art == null or art.get_child_count() == 0:
+			if art != null:
+				art.free()
+			return
+		var character := art.get_child(0) as Node2D # 与单机 HM_Character 使用同一锚点和比例。
+		character.scale = Vector2.ONE
+		_preview = character.duplicate() as Node2D
+		_preview.modulate.a = 0.5
+		add_child(_preview)
+		if _plants:
+			_held = art
+			_held.z_index = 3
+			add_child(_held)
+		else:
+			art.free()
+	_position_preview()
+
+
+## 仅在预铲目标 [param plant] 改变时切换单机高亮，避免重复抬升层级。
+func _set_highlight(plant: Plant000Base) -> void:
+	if is_instance_valid(_highlight):
+		if _highlight == plant:
+			return
+		_highlight.be_shovel_look_end()
+	_highlight = plant
+	if plant != null:
+		plant.be_shovel_look()
+
+
+## 从当前快照的占位及单机地形判断 [param target] 是否显示落点，真实种植由主机复核。
+func _can_preview(target: Vector2i) -> bool:
+	if not _field.valid_cell(target) or _field.plant_for_preview(target) != null:
+		return false
+	var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y] # 目标格的地形条件。
+	var id := _cards[_selected].content_id # 已选择的植物。
+	var condition: ResourcePlantCondition = CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.PlantConditionResource] # 单机种植条件。
+	return condition.judge_is_can_plant(cell, id)
+
+
+## 移动时只读取本地状态。植物对齐格子锚点，僵尸预览与正式投放共用同行的出生标记。
 func _position_preview() -> void:
+	var point := _pointer # HUD 画布坐标。
+	var target := _field.hit_cell(point, not _plants) # 越界时返回负下标。
+	if _selected == TOOL:
+		_spade.position = point
+		_set_highlight(_field.plant_for_preview(target))
+		return
 	if not is_instance_valid(_preview):
 		return
-	# 虚影只在有效草坪范围显示，避免遮挡操作区。
-	var target := _field.hit_cell(get_local_mouse_position(), not _plants)
-	_preview.visible = target.x >= 0
-	if _preview.visible:
-		_preview.position = _field.screen_rect(target).get_center()
-		if not _plants:
-			_preview.position.x = size.x - 50
+	if is_instance_valid(_held):
+		_held.position = point
+	_preview.visible = _can_preview(target) if _plants else target.x >= 0
+	if not _preview.visible:
+		return
+	if _plants:
+		var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y] # 单机虚影使用的落点。
+		_preview.position = get_viewport().get_canvas_transform() * cell.get_new_plant_static_shadow_global_position(CharacterRegistry.PlacePlantInCell.Norm)
+	else:
+		var row := _field.zombie_manager.all_zombie_rows[target.x] # 预览和生成都从行右侧入场。
+		_preview.position = row.zombie_create_position.get_global_transform_with_canvas().origin
 
 
 ## 将实体记录 [param offset] 的世界位置换算到当前 HUD，兼容前院相机偏移。
@@ -325,16 +412,15 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 	draw_string(FONT, origin, value, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, pixels, color)
 
 
-## 绘制当前可操作的格子或整行，以及受伤单位的剩余耐久。
+## 绘制进攻方目标行和受伤单位的剩余耐久，防守方直接使用原版落点虚影。
 func _draw_field() -> void:
-	if _selected != -1 and not _finished():
-		# 悬停时以同一套命中逻辑显示将要操作的格子或整行。
-		var target := _field.hit_cell(get_local_mouse_position(), not _plants)
+	if not _plants and _selected >= 0 and not _finished():
+		# 悬停时与投放共用同一行判定。
+		var target := _field.hit_cell(_pointer, not _plants)
 		if target.x >= 0:
 			# 进攻方禁止自行指定出生横坐标。
 			var area := _field.screen_rect(target)
-			if not _plants:
-				area = area.merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
+			area = area.merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
 			draw_rect(area, Color(1, 1, 0.68, 0.23))
 			draw_rect(area, GOLD, false, 2)
 	# 正常满血时不绘制血条，避免遮挡大量角色。
@@ -361,8 +447,6 @@ func _draw() -> void:
 	if _state.is_empty() or _finished():
 		return
 	_draw_field()
-	if _selected == TOOL:
-		draw_rect(SHOVEL.grow(2), GOLD, false, 3)
 	if _state.phase in [LanDefenseRules.Phase.Preparing, LanDefenseRules.Phase.Resting]:
 		_label(Rect2(803, 10, 154, 32), ("布防 %d 秒" if _state.phase == LanDefenseRules.Phase.Preparing else "休整 %d 秒") % ceili(_state.seconds), 18, INK)
 	if _stalled or Time.get_ticks_msec() < _notice_end:

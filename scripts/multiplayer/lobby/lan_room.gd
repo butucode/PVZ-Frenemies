@@ -21,7 +21,7 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 9
+const PROTOCOL_VERSION: int = 10
 ## 建连和入房确认的最长等待秒数，防止无响应的连接一直占用房间。
 const JOIN_TIMEOUT: float = 10.0
 

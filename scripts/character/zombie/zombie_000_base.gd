@@ -1,6 +1,11 @@
 extends Character000Base
 class_name Zombie000Base
 
+## 本次伤害致死时应播放的表现。普通倒地由动画树接管，其余由伤害来源决定。
+enum Defeat { Fall, Burn, Mower, Vanish }
+## 供死亡信号的观察者读取，不参与伤害和掉落判定。
+var defeat := Defeat.Fall
+
 
 @onready var attack_component: AttackComponentBase = %AttackComponent
 @onready var hp_stage_change_component: HpStageChangeComponent = %HpStageChangeComponent
@@ -378,8 +383,9 @@ func character_death_disappear():
 	hp_component.Hp_loss_death(false)
 	queue_free()
 
-## 被小推车碾压
+## 被 [param lawn_mover] 碾压时停用战斗组件，先判死，再播放对应兵种的特效。
 func be_mowered_run(lawn_mover:LawnMover):
+	defeat = Defeat.Mower
 	## 取消亡语
 	is_can_death_language = false
 	## 首先死亡无掉落
@@ -399,7 +405,7 @@ func be_mowered_run(lawn_mover:LawnMover):
 
 
 
-## 被小推车碾压动画(普通)
+## 普通碾压动画沿 [param lawn_mover] 掉落部件，车已出界时允许传空。
 func be_mowered_run_anim_norm(lawn_mover:LawnMover):
 	## 先掉落防具
 	hp_component = hp_component as HpComponentZombie
@@ -426,7 +432,8 @@ func be_mowered_run_anim_norm(lawn_mover:LawnMover):
 	## 掉落本体掉落物
 	for node_drop in all_node_drop:
 		node_drop.visible = true
-		node_drop.acitvate_it_on_ground(lawn_mover.global_position.x)
+		# 演出期间小推车可能已经出界，使用本体位置作为掉落起点。
+		node_drop.acitvate_it_on_ground(lawn_mover.global_position.x if is_instance_valid(lawn_mover) else global_position.x)
 		SoundManager.play_character_SFX("limbs_pop")
 		await get_tree().create_timer(0.1).timeout
 
@@ -444,15 +451,17 @@ func be_grap_in_pool():
 	anim_component.stop_anim()
 	move_component.update_move_factor(true, MoveComponent.E_MoveFactor.IsDeath)
 
-## 被炸弹炸
-## 灰烬动画从角色本体摘出来,本体节点free,灰烬动画播放玩后删除
-## is_cherry_bomb:bool = false ：是否灰烬炸弹(非土豆雷)
+## 结算 [param attack_value] 点爆炸伤害。[param is_cherry_bomb] 表示致死时使用独立灰烬动画。
 func be_bomb(attack_value:int, is_cherry_bomb:bool = false):
 	is_can_death_language = false
+	# 伤害结算期间可能同步发出死亡信号，先保存这次爆炸的外观。
+	defeat = Defeat.Burn if is_cherry_bomb else Defeat.Vanish
 	hp_component.Hp_loss(attack_value,BulletRegistry.AttackMode.Penetration, false, false)
+	if not is_death:
+		defeat = Defeat.Fall
 	## 如果角色死亡
 	if is_death:
-		## 在在灰烬动画条件下
+		# 只有支持灰烬的致死爆炸才脱离角色播放。
 		if is_cherry_bomb and (not is_swimming or not curr_be_attack_status != E_BeAttackStatusZombie.IsDownGround):
 			charred_component.play_charred_anim()
 		queue_free()

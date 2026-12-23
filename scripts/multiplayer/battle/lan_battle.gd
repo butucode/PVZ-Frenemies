@@ -171,8 +171,11 @@ func _enter_field() -> void:
 	for bank: Dictionary in [SoundManager.SFXCharacterMap, SoundManager.SFXBeAttackMap, SoundManager.SFXBulletMap]: # 不同步菜单和结算音效。
 		for entry: Variant in bank.values(): # 随机组展开为单个音频编号。
 			for clip: AudioStream in (entry if entry is Array else [entry]): # 只使用本地预载资源。
-				if clip != null and not _sounds.has(clip):
+				# 碾压肢体声随两端的原版动作各自触发，无需再次转发。
+				if clip != null and clip != SoundManager.SFXCharacterMap[&"limbs_pop"] and not _sounds.has(clip):
 					_sounds.append(clip)
+	for option: StringName in [&"plant2", &"lawnmower"]: # 种下时的音效已随原版泥土粒子在本机播放。
+		_sounds.append(SoundManager.SFXOtherMap[option])
 	if _room.is_host:
 		SoundManager.sfx_played.connect(_remember_sound)
 	_sync = LanFieldSync.new(_field)
@@ -377,7 +380,9 @@ func _rejected(reason: String) -> void:
 ## 主机采集一帧。重要操作 [param confirmed] 使用可靠通道，普通帧独立传输，避免丢包阻塞后续位置。
 func _publish(confirmed: bool) -> void:
 	_frame += 1
-	_wait = FRAME_INTERVAL
+	# 可靠操作帧不能推迟下一次例行采样，避免连续收光时运动快照节奏被打断。
+	if _frame == 1 or _wait <= 0.0 or _wait > FRAME_INTERVAL:
+		_wait = FRAME_INTERVAL
 	# 规则与实体来自同一物理时刻，主机界面也使用这份快照。
 	var state := _rules.snapshot()
 	state.match_number = _room.match_number
@@ -385,6 +390,10 @@ func _publish(confirmed: bool) -> void:
 	state.pause_left = ceili(maxi(0, _deadline - Time.get_ticks_msec()) / 1000.0) if _pause_id else 0
 	state.elapsed = _elapsed
 	var entities := _sync.capture() # 本帧全部可见实体的定长记录。
+	var effects := _sync.take_effects() # 同一批次只在一个可靠消息中发送。
+	if not effects.is_empty():
+		state.effects = effects
+		confirmed = true
 	if state.phase == LanDefenseRules.Phase.Finished:
 		state.fall = _field.last_fall
 		if is_instance_valid(_field.intruder):
@@ -414,6 +423,9 @@ func _publish(confirmed: bool) -> void:
 ## 接收可靠帧 [param serial]，其中 [param state] 包含阶段与胜负，[param entities] 为对应实体。
 @rpc("authority", "call_remote", "reliable")
 func _confirm(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
+	# 位置快照即便被更新的普通帧超越，同一可靠通道中的一次性演出仍需按序播放。
+	if not _ended and _sync != null and state.match_number == _room.match_number and state.has("effects"):
+		_sync.replay(state.effects)
 	_receive(serial, state, entities)
 
 

@@ -12,10 +12,10 @@ enum Slot {
 	LANE, ## 零基行号，阳光为 -1。
 	HP, ## 当前总耐久。
 	MAX_HP, ## 满耐久。
-	ARMOR, ## 头盔等一类护具耐久。
+	ARMOR, ## 僵尸的一类护具耐久；植物此处为占用的零基列号。
 	ACTION, ## 角色动作位或小推车启动标记。
 	SHIELD, ## 报纸、铁栅门等二类护具耐久。
-	RATE, ## 僵尸实际动画倍率的千分值。
+	RATE, ## 僵尸实际动画倍率的千分值，或直线弹丸的水平速度（百分之一像素每秒）。
 	STRIDE, ## 行走动画当前毫秒数，负数表示不做步态校正。
 	SHADOW_Y, ## 影子相对角色的纵向偏移，单位同坐标。
 	SIZE, ## 每条记录占用的整数个数。
@@ -52,6 +52,8 @@ const ID_KEY: StringName = &"lan_entity_id"
 var _field: LanFrontField
 ## 单调递增的局内编号，删除后不复用。
 var _next_id: int = 1
+## 仅房主收集的一次性表现事件，每个可靠批次只发送一次。
+var _events: Array = []
 ## 主机当前可收取的阳光，旧快照中的已失效对象不能重复结算。
 var _suns: Dictionary[int, Sun] = {}
 ## 客机编号到视觉节点的映射，主机不创建这份镜像。
@@ -66,7 +68,7 @@ var _stamp := -1.0
 var _interval := 0.0
 ## 上一份快照到达后的渲染时长，收到新帧后归零。
 var _age := 0.0
-## 飞行中的弹丸可短暂按速度外推，超出半个快照周期后等待确认。
+## 弹丸首帧起按主机真实速度运动，短时间无新包时仍能平滑飞行。
 var _velocity: Dictionary[int, Vector2] = {}
 ## 按原动画库缓存去掉方法调用轨道的展示副本，释放本局时一起清除。
 var _visual_libraries: Dictionary[AnimationLibrary, AnimationLibrary] = {}
@@ -77,6 +79,8 @@ func _init(field: LanFrontField) -> void:
 	_field = field
 	if field.authoritative:
 		field.bullets.child_entered_tree.connect(_mark_effect)
+		field.zombie_fell.connect(_record_death)
+		field.detonated.connect(_record_bomb)
 
 
 ## 记录 [param bullet] 所携特效的来源编号。只有命中后独立挂到场地的特效会进入快照。
@@ -100,6 +104,112 @@ func find_sun(id: int) -> Sun:
 	return _suns[id]
 
 
+## 取得自上次发布后实际发生的爆炸和死亡，交由可靠帧一次性送达。
+func take_effects() -> Array:
+	var batch := _events # 将已提交批次和下一帧收集区分开。
+	_events = []
+	return batch
+
+
+## 记录 [param plant] 的真实爆点；辣椒效果按种植行复用整行火焰。
+func _record_bomb(plant: Plant000Base) -> void:
+	var point := plant.global_position # 辣椒只有行号，其他炸弹保留各自的粒子偏移。
+	var component := plant.get_node_or_null("BombComponent") as BombComponentNorm # 触发时特效已从植物脱离。
+	if component != null and is_instance_valid(component.bomb_effect):
+		point = component.bomb_effect.global_position
+	_events.append([Kind.Plant, _id(plant), plant.plant_type, plant.lane, point])
+
+
+## 在 [param zombie] 被移出存活列表时保留动作和姿势，死亡与消失不再等同。
+func _record_death(zombie: Zombie000Base) -> void:
+	var style := zombie.defeat # 爆炸、碾压与普通倒地使用各自的原版表现。
+	if style == Zombie000Base.Defeat.Fall and not zombie.is_can_death_language:
+		style = Zombie000Base.Defeat.Vanish
+	if style == Zombie000Base.Defeat.Vanish:
+		return
+	var variant: int = zombie.death_status if zombie is Zombie001Norm else 0 # 普僵家族在出生时随机的倒地姿势。
+	_events.append([Kind.Zombie, _id(zombie), zombie.zombie_type, zombie.lane, zombie.global_position, style, variant])
+	# 最后一只死亡后草坪会冻结，已失去战斗能力的倒地动画仍需继续。
+	if style == Zombie000Base.Defeat.Fall or style == Zombie000Base.Defeat.Mower:
+		zombie.process_mode = Node.PROCESS_MODE_PAUSABLE
+
+
+## 按顺序播放 [param events] 中的独立演出。只消费局内编号和本地场景，不触发任何攻击或掉落结算。
+func replay(events: Array) -> void:
+	for event: Array in events: # 可靠通道按发生顺序送达，不依赖前一普通快照是否完整。
+		var id: int = event[1] # 同一角色从战场镜像转交给临时演出。
+		var view: Node2D = _views.get(id) # 短命实体可能从未出现在普通快照里。
+		_views.erase(id)
+		_targets.erase(id)
+		if event[0] == Kind.Plant:
+			_play_bomb(event[2], event[3], event[4], view)
+		else:
+			if not is_instance_valid(view):
+				view = _create_view(Kind.Zombie, event[2], event[3])
+			if view is Zombie000Base:
+				view.global_position = event[4]
+				_play_death(view, event[5], event[6])
+
+
+## 为 [param type_id] 在 [param lane] 和 [param point] 复用单机表现。优先取出 [param view] 内的原始特效节点。
+func _play_bomb(type_id: int, lane: int, point: Vector2, view: Node2D) -> void:
+	if type_id == CharacterRegistry.PlantType.P021Jalapeno:
+		_field.plant_cell_manager.jalapeno_bomb_effect(lane)
+	elif type_id in [CharacterRegistry.PlantType.P003CherryBomb, CharacterRegistry.PlantType.P005PotatoMine]:
+		if not is_instance_valid(view):
+			view = _create_view(Kind.Plant, type_id, lane)
+		var effect := view.get_node("BombComponent/BombEffect") as BombEffectBase # 单独脱离施放者，不调用爆炸伤害组件。
+		effect.global_position = point
+		effect.activate_bomb_effect()
+	if is_instance_valid(view):
+		view.queue_free()
+
+
+## 播放 [param zombie] 的 [param style] 死亡演出；[param variant] 仅对普通僵尸家族生效。
+func _play_death(zombie: Zombie000Base, style: Zombie000Base.Defeat, variant: int) -> void:
+	zombie.process_mode = Node.PROCESS_MODE_PAUSABLE
+	zombie.is_attack = false
+	zombie.is_death = true
+	match style:
+		Zombie000Base.Defeat.Burn:
+			zombie.charred_component.play_charred_anim()
+			zombie.charred_component.process_mode = Node.PROCESS_MODE_PAUSABLE
+			zombie.charred_component.z_index = zombie.z_index
+			zombie.queue_free()
+		Zombie000Base.Defeat.Mower:
+			zombie.anim_component.stop_anim()
+			var burst := zombie.get_node_or_null("Body/ZombieDeathBomb") as ZombieDeathBomb # 部分兵种用粒子替代肢体。
+			if burst != null:
+				burst.activate_it()
+				burst.process_mode = Node.PROCESS_MODE_PAUSABLE
+			else:
+				await zombie.be_mowered_run_anim_norm(_mower_in_lane(zombie.lane))
+			zombie.queue_free()
+		_:
+			if zombie is Zombie001Norm:
+				zombie.death_status = variant
+				zombie.anim_death_start()
+			var stages := zombie.hp_stage_change_component # 补上致命一击跨过的掉手、掉头和破甲阶段。
+			stages.judge_body_change_armor(0, 0)
+			stages.judge_body_change_armor(0, 0, true, false)
+			stages.judge_body_change(0)
+			# 展示库移除了方法轨道，需要在倒地片段结束后自行释放，特殊动画另有最长等待时间。
+			var tree: AnimationTree = zombie.get_node("AnimationTree") # 禁止重新启用原始伤害轨道。
+			tree.animation_finished.connect(func(clip: StringName) -> void:
+				if String(clip).to_lower().contains("death"):
+					zombie._fade_and_remove()
+			)
+			zombie.create_tween().tween_interval(5.0).finished.connect(zombie.queue_free)
+
+
+## 返回 [param lane] 行正在碾压的展示小推车，已出界时返回空并按僵尸脚下位置掉落。
+func _mower_in_lane(lane: int) -> LawnMover:
+	for view: Node2D in _views.values(): # 小推车有独立编号，不假设它与僵尸相邻。
+		if view is LawnMover and view.lane == lane:
+			return view
+	return null
+
+
 ## 主机采集当前存活角色、飞行中的豌豆、可收取阳光及小推车，不包含纯死亡特效。
 func capture() -> PackedInt32Array:
 	# 单帧只传整数记录，不序列化节点、资源和场景路径。
@@ -116,7 +226,7 @@ func capture() -> PackedInt32Array:
 			var plant: Plant000Base = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]
 			if is_instance_valid(plant) and not plant.is_death and not plant.is_queued_for_deletion():
 				_append(data, plant, Kind.Plant, plant.plant_type, plant.lane,
-						plant.hp_component.curr_hp, plant.hp_component.max_hp, 0, _plant_motion(plant) | _bite_flash(plant))
+						plant.hp_component.curr_hp, plant.hp_component.max_hp, cell.row_col.y, _plant_motion(plant) | _bite_flash(plant))
 	# 僵尸只从战斗管理器的存活列表采集，伤害和死亡以该列表为准。
 	for zombie: Zombie000Base in _field.zombie_manager.all_zombies_1d:
 		if not is_instance_valid(zombie) or zombie.is_death or zombie.is_queued_for_deletion():
@@ -194,10 +304,12 @@ func _zombie_motion(zombie: Zombie000Base) -> int:
 ## 非角色可省略 [param hp]、[param max_hp]、[param armor]、[param action] 和 [param shield]。
 func _append(data: PackedInt32Array, entity: Node2D, kind: Kind, type_id: int, lane: int,
 		hp: int = 0, max_hp: int = 0, armor: int = 0, action: int = 0, shield: int = 0) -> void:
-	var rate := 0 # 非僵尸无需同步动画树速度。
+	var rate := 0 # 僵尸动画倍率或豌豆横向速度。
 	var stride := -1 # 只有循环行走状态需要脚步对齐。
 	var shadow_y := 0 # 梯子上的身体和地面影子高度不同。
-	if entity is Zombie000Base:
+	if entity is BulletLinear000Base:
+		rate = roundi(entity.direction.x * entity.speed * PRECISION)
+	elif entity is Zombie000Base:
 		var tree: AnimationTree = entity.get_node("AnimationTree") # 主机动画已合成随机速度、入场和减速效果。
 		rate = roundi(float(tree.get("parameters/TimeScale/scale")) * 1000.0)
 		shadow_y = roundi(entity.shadow.position.y * PRECISION)
@@ -266,14 +378,14 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 	if data.size() % Slot.SIZE != 0:
 		return
 	# 只保留最新快照包含的目标，下一帧可自行纠正丢包造成的缺失。
-	var prior := _targets # 上一帧的权威坐标，速度不从插值坐标反推。
 	_targets = {}
 	_origins.clear()
-	_velocity.clear()
-	var step := stamp - _stamp # 处理丢帧及操作产生的额外快照。
-	_interval = clampf(step, 1.0 / 60.0, 0.1)
-	_stamp = stamp
-	_age = 0.0
+	_field.plant_views.clear()
+	var step := stamp - _stamp # 同一战斗时间可能收到多次操作确认，不重置飞行时间。
+	if step > 0.0 or final_frame:
+		_interval = clampf(step, 1.0 / 60.0, 0.1)
+		_stamp = stamp
+		_age = 0.0
 	# 固定步长依次取出每个实体的记录。
 	for offset: int in range(0, data.size(), Slot.SIZE):
 		# 局内编号使同类同时出现的多只僵尸仍能分别更新。
@@ -286,12 +398,15 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 				continue
 			_views[id] = view
 			view.global_position = target
+		if data[offset + Slot.KIND] == Kind.Plant:
+			var index := Vector2i(data[offset + Slot.LANE], data[offset + Slot.ARMOR]) # 倭瓜跳跃仍保留原格。
+			_field.plant_views[index] = _views[id]
 		_targets[id] = target
 		_update_view(_views[id], data, offset)
 		if final_frame or _views[id].global_position.distance_to(target) > 100.0:
 			_views[id].global_position = target
-		elif data[offset + Slot.KIND] == Kind.Pea and prior.has(id) and step > 0.005:
-			_velocity[id] = (target - prior[id]) / step
+		if data[offset + Slot.KIND] == Kind.Pea:
+			_velocity[id] = Vector2(data[offset + Slot.RATE] / PRECISION, 0.0)
 		_origins[id] = _views[id].global_position
 	# 遍历键副本，安全移除本帧消失的对象。
 	for id: int in _views.keys():
@@ -299,6 +414,7 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 			if is_instance_valid(_views[id]):
 				_views[id].queue_free()
 			_views.erase(id)
+			_velocity.erase(id)
 
 
 ## 客机在相邻快照之间按 [param delta] 游戏秒平滑移动，不预测攻击、扣血或死亡。
@@ -308,8 +424,15 @@ func interpolate(delta: float) -> void:
 	for id: int in _targets: # 只移动尚存在的展示节点。
 		if is_instance_valid(_views[id]):
 			var pos := _origins[id].lerp(_targets[id], fraction) # 不反复从当帧位置做指数追赶。
-			if _age > _interval and _velocity.has(id):
-				pos += _velocity[id] * minf(_age - _interval, 1.0 / 30.0)
+			if _velocity.has(id):
+				# 横向运动独立于快照间隔，三线射手纵向变道仍使用主机位置。
+				var speed := _velocity[id].x # 像素每秒，来自单机直线弹丸运动组件。
+				var dt := clampf(0.16 - _age + delta, 0.0, delta) # 短暂抖动继续飞，断网不无限外推。
+				var travel := speed * dt # 本渲染帧的自然位移。
+				var next_x := _views[id].global_position.x + travel # 不以操作确认到达时刻重新起步。
+				var drift := _targets[id].x + speed * minf(_age, 0.16) - next_x # 小误差分多帧消化。
+				var limit := absf(travel) * 0.2 # 修正不超过正常步长的两成，避免倒退和停顿。
+				pos.x = next_x + clampf(drift * minf(dt * 10.0, 1.0), -limit, limit)
 			_views[id].global_position = pos
 
 
@@ -331,6 +454,7 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 			view = SceneRegistry.SUN.instantiate()
 		Kind.Mower:
 			view = MOWER_SCENE.instantiate()
+			view.lane = lane
 		Kind.PlacedLadder:
 			# 与梯子场景内的精灵偏移和比例保持相同。
 			var ladder := Sprite2D.new()
@@ -359,6 +483,8 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 		# 展示初始化已经禁用攻击、产光和移动，切换外观标记允许播放战斗姿势。
 		view.is_show = false
 		view.is_idle = false
+		if view is Plant000Base:
+			view.body.add_child(SceneRegistry.PLANT_START_EFFECT.instantiate())
 	elif view is Sun:
 		view.get_node("Button").disabled = true
 		view.z_index = 4002

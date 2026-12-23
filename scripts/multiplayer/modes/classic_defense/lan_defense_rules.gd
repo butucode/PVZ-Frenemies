@@ -273,6 +273,7 @@ func shovel(player_id: int, target: Vector2i) -> String:
 	var plant: Plant000Base = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]
 	if plant.is_death or plant.is_queued_for_deletion():
 		return "植物已经消失"
+	SoundManager.play_other_SFX("plant2")
 	plant.be_shovel_kill()
 	return ""
 
