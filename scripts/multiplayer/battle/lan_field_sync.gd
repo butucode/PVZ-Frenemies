@@ -12,7 +12,7 @@ enum Slot {
 	LANE, ## 零基行号，阳光为 -1。
 	HP, ## 当前总耐久。
 	MAX_HP, ## 满耐久。
-	ARMOR, ## 僵尸的一类护具耐久；植物此处为占用的零基列号。
+	ARMOR, ## 僵尸的一类护具耐久；植物此处为场景子节点原始零基列号（与草坪数组方向相反）。
 	ACTION, ## 角色动作位或小推车启动标记。
 	SHIELD, ## 报纸、铁栅门等二类护具耐久。
 	RATE, ## 僵尸实际动画倍率的千分值，或直线弹丸的水平速度（百分之一像素每秒）。
@@ -412,7 +412,8 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 			_views[id] = view
 			view.global_position = target
 		if data[offset + Slot.KIND] == Kind.Plant:
-			var index := Vector2i(data[offset + Slot.LANE], data[offset + Slot.ARMOR]) # 倭瓜跳跃仍保留原格。
+			var column := _field.plant_cell_manager.row_col.y - 1 - data[offset + Slot.ARMOR] # 场景列号转为草坪数组列号。
+			var index := Vector2i(data[offset + Slot.LANE], column) # 倭瓜跳跃仍保留原格。
 			_field.plant_views[index] = _views[id]
 		_targets[id] = target
 		_update_view(_views[id], data, offset)
