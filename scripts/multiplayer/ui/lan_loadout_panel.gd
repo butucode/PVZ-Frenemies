@@ -15,11 +15,13 @@ const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
 ## 候选行宽沿用单机八列，行高包含一像素间隔。
 const COLUMNS := 8
+## 原版底板无需滚动即可完整展示的植物行数。
+const PLANT_STATIC_ROWS := 5
 ## 候选卡左上角之间的水平和垂直间距。
 const STEP := Vector2(55, 71)
-## 仅在僵尸选卡使用，底部操作按钮不参与滚动。
+## 植物候选超过五行时与僵尸共用滚动视口，底部操作按钮不参与滚动。
 var _scroll: ScrollContainer
-## 按首次解锁波次排布的候选卡和红框。
+## 滚动内容中的候选卡；僵尸另有首次解锁波次的红框。
 var _board: Control
 ## 每个组的首张卡在候选内容中的位置，单位为像素。
 var _starts := PackedVector2Array()
@@ -60,17 +62,19 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	for group: int in range(1 if plants else rules.config.waves.size()): # 同屏展示全部候选。
 		pages.append(PackedInt32Array())
 		_pool.append_array(rules.pool(plants, group))
-	if not plants:
-		_layout_groups()
+	if not plants or _pool.size() > COLUMNS * PLANT_STATIC_ROWS:
+		_layout_candidates()
 	for index: int in range(_pool.size()): # 实例化可供选择的卡片。
 		# 本地引用只携带所属阵营与候选编号。
 		var ref := ResourceCardReference.create(ResourceCardReference.CardType.Plant if plants else ResourceCardReference.CardType.Zombie, _pool[index])
 		var card := _bank.make_card(ref, true) # 候选始终原位，选中后变暗。
-		if plants:
+		if _scroll == null:
+			# 小卡池保留原版父节点、坐标及点击方式。
 			card.position = _area(index).position - _bank.position
 		else:
 			card.reparent(_board, false)
 			card.position = _candidate_position(index)
+		if not plants:
 			var group := rules.config.group_for(_pool[index]) # 兵种首次可用的波次。
 			var wave := rules.config.waves[group] # 候选与上栏都显示首次解锁时的数量。
 			card.get_node("Stock").text = "×%d" % wave.get_rule(_pool[index]).capacity(wave.quota)
@@ -82,18 +86,28 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	queue_redraw()
 
 
-## 按实际候选数量排版，区内多一行就增长一行，最后一组超出底板时启用纵向滚动。
-func _layout_groups() -> void:
+## 复用原版候选底板的内部空间，超出视口才显示纵向滚动条，按钮仍固定在底板上。
+func _layout_candidates() -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.position = Vector2(0, 14)
 	_scroll.size = Vector2(465, 441)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll.clip_contents = true
 	_scroll.mouse_filter = MOUSE_FILTER_PASS
+	if plants:
+		# 不覆盖原版底板纹理，仅在原有空间内裁剪候选。
+		_scroll.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	_bank.chooser.add_child(_scroll)
 	_board = Control.new()
 	_board.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_board.mouse_filter = MOUSE_FILTER_IGNORE
 	_scroll.add_child(_board)
+	if plants:
+		var rows := ceili(float(_pool.size()) / COLUMNS) # 每八张候选形成一行。
+		# 旧版首行位于底板 (14, 45)，视口自身已从顶部偏移 14 像素。
+		_board.custom_minimum_size = Vector2(0, 31.0 + rows * STEP.y + 4.0)
+		return
 	var top := 0.0 # 当前分区上边缘。
 	var first := 0 # 当前组首张在候选池中的下标。
 	for group: int in range(pages.size()): # 按首次解锁的兵种数量计算，和出战格数量无关。
@@ -108,18 +122,31 @@ func _layout_groups() -> void:
 	_board.custom_minimum_size = Vector2(0, top - 7.0)
 
 
-## 返回 [param index] 在滚动内容内的起点，僵尸按组换行。
+## 返回 [param index] 在滚动内容内的起点，植物为连续八列，僵尸仍按组换行。
 func _candidate_position(index: int) -> Vector2:
+	if plants:
+		return Vector2(14, 31) + Vector2(index % COLUMNS, floori(float(index) / COLUMNS)) * STEP
 	var group := _rules.config.group_for(_pool[index]) # 首次解锁波次。
 	var offset := index - _first[group] # 组内序号。
 	return _starts[group] + Vector2(offset % COLUMNS, floori(float(offset) / COLUMNS)) * STEP
 
 
-## 返回 [param index] 候选的屏幕位置，点击、飞入及撤回共用相同坐标。
+## 返回 [param index] 候选在选卡面板内的实际矩形，点击及飞行动画共用最新滚动位置。
 func _area(index: int) -> Rect2:
-	if plants:
+	if _scroll == null:
 		return Rect2(Vector2(147, 132) + Vector2(index % COLUMNS, floori(float(index) / COLUMNS)) * STEP, BANK.CARD_SIZE)
-	return Rect2(_board.global_position + _candidate_position(index), BANK.CARD_SIZE)
+	return get_global_transform().affine_inverse() * _candidates[index].get_global_rect()
+
+
+## 返回选卡面板内可见的候选视口矩形，排除滚动条与底板按钮。
+func _candidate_viewport() -> Rect2:
+	if _scroll == null:
+		return Rect2(133, 101, 465, 441) # 原版无滚动布局中可容纳候选的区域。
+	var bounds := _scroll.get_global_rect() # 实际裁剪区的全局矩形。
+	var bar := _scroll.get_v_scroll_bar() # 垂直滚动条占用右缘，不作为卡片点击区。
+	if bar.visible:
+		bounds.size = Vector2(maxf(0.0, bar.get_global_rect().position.x - bounds.position.x), bounds.size.y)
+	return get_global_transform().affine_inverse() * bounds
 
 
 ## 使用 [param reason] 显示主机或本地校验结果；空字符串表示成功锁定。
@@ -185,20 +212,40 @@ func _move_card(id: int, slot_index: int) -> void:
 	var card := _moving[id] # 在原位置继续移动，避免重新从候选区飞入。
 	if _flights.has(id):
 		_flights[id].kill()
+		_flights.erase(id)
 	var selected := slot_index >= 0 # 负数表示撤回。
-	var target := _bank.slot(slot_index).position - _bank.position if selected else home # 目标局部位置。
+	if not selected and not _area(source).intersects(_candidate_viewport()):
+		# 候选已滚出视口时直接恢复底卡，避免副本飞到种子栏或底部按钮外。
+		card.hide()
+		candidate.modulate = Color.WHITE
+		return
+	if not card.visible:
+		# 再次选择之前已撤回的卡，从当前滚动后的真实位置出发。
+		card.position = home
 	candidate.modulate = Color("#777777")
 	card.show()
 	card.move_to_front()
 	var tween := card.create_tween() # 只驱动这一张卡。
 	_flights[id] = tween
-	tween.tween_property(card, "position", target, 0.2)
+	if selected or _scroll == null:
+		var target := _bank.slot(slot_index).position - _bank.position if selected else home # 固定槽位或无滚动候选局部位置。
+		tween.tween_property(card, "position", target, 0.2)
+	else:
+		tween.tween_method(_return_step.bind(card, source, card.position), 0.0, 1.0, 0.2)
 	tween.tween_callback(func() -> void:
 		_flights.erase(id)
 		if not selected:
 			card.hide()
 			candidate.modulate = Color.WHITE
 	)
+
+
+## 按 [param progress]（0 至 1）驱动 [param card] 从 [param origin] 撤回候选 [param source]。
+## 滚动期间持续读取落点；候选滚出可见区时隐藏副本，最终由底卡接替显示。
+func _return_step(progress: float, card: Card, source: int, origin: Vector2) -> void:
+	var area := _area(source) # 当前候选矩形，不使用开始撤回时的旧偏移。
+	card.position = origin.lerp(area.position - _bank.position, progress)
+	card.visible = area.intersects(_candidate_viewport())
 
 
 ## 只移动归属格发生变化的角色，撤销时同组后续卡片依次左移。
@@ -241,7 +288,7 @@ func _gui_input(event: InputEvent) -> void:
 		if _bank.cards[index] != null and _bank.slot(index).has_point(event.position):
 			_toggle(_bank.cards[index].card_reference.content_id)
 			return
-	if not plants and not _scroll.get_global_rect().has_point(event.position):
+	if _scroll != null and not _candidate_viewport().has_point(event.position):
 		return
 	for index: int in range(_pool.size()): # 候选点击选择或取消。
 		if _area(index).has_point(event.position):
