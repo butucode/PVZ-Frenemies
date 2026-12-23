@@ -12,12 +12,8 @@ var _wave_music: WAVE_MUSIC
 var _sounds: Array[AudioStream] = []
 ## 仅房主积累自上一帧以来实际播放的战斗音效，下一次发布时成批发送。
 var _pending_sounds := PackedInt32Array()
-## 单次暂停最多 30 秒，使用实际时钟，不受游戏倍速影响。
-const PAUSE_MS := 30000
 ## 当前暂停请求者的连接编号，0 表示未暂停。
 var _pause_id := 0
-## 房主使用的自动继续截止时间，单位为毫秒。
-var _deadline := 0
 ## 发给客机用于插值的本局累计战斗秒数，暂停时不增加。
 var _elapsed := 0.0
 ## 继承单机前院布局的专用场景，切换时保留大厅子树和网络接口。
@@ -196,7 +192,7 @@ func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 				# 碾压肢体声随两端的原版动作各自触发，无需再次转发。
 				if clip != null and clip != SoundManager.SFXCharacterMap[&"limbs_pop"] and not _sounds.has(clip):
 					_sounds.append(clip)
-	for option: StringName in [&"plant2", &"lawnmower", &"plant1"]: # 铲除、小推车及成功投放音效；种植声仅由本地原版粒子播放。
+	for option: StringName in [&"plant2", &"lawnmower", &"plant1"]: # 铲除、小推车及操作者专属的成功部署音效。
 		_sounds.append(SoundManager.SFXOtherMap[option])
 	if _room.is_host:
 		SoundManager.sfx_played.connect(_remember_sound)
@@ -304,11 +300,8 @@ func _physics_process(delta: float) -> void:
 			return
 		return
 	if _pause_id != 0:
-		# 暂停期间仍发送心跳，客机照常检测网络中断。
-		if Time.get_ticks_msec() >= _deadline:
-			_set_pause(0)
-			_publish(true)
-		elif Time.get_ticks_usec() >= _next_frame_usec:
+		# 暂停不自动结束；只发真实时间心跳，断线检测和菜单操作不受影响。
+		if Time.get_ticks_usec() >= _next_frame_usec:
 			_publish(false)
 		return
 	_elapsed += delta
@@ -392,7 +385,6 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 				_nudge.rpc_id(_pause_id, line)
 		return
 	if action == MENU.Request.Pause:
-		_deadline = Time.get_ticks_msec() + PAUSE_MS
 		_set_pause(sender)
 		_publish(true)
 		return
@@ -416,10 +408,12 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 		LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy:
 			reason = _rules.play_card(sender, action == LanBattleHUD.Action.Plant, id, target, wave)
 	if reason.is_empty():
-		if action == LanBattleHUD.Action.Deploy:
-			# 植物的种植特效已在双方各播一次；只为房主确认成功的僵尸投放显式转发同一音效。
-			SoundManager.play_sfx_with_pool(SoundManager.SFXOtherMap[&"plant1"], true)
-			_pending_sounds.append(_sounds.find(SoundManager.SFXOtherMap[&"plant1"]))
+		if action in [LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy]:
+			# 两边的种植粒子保持静音，只有房主确认成功的操作才向本人播放；不写全体广播队列。
+			if sender == LanRoom.HOST_ID:
+				SoundManager.play_sfx_with_pool(SoundManager.SFXOtherMap[&"plant1"], true)
+			else:
+				_hear.rpc_id(sender, _room.match_number, PackedInt32Array([_sounds.find(SoundManager.SFXOtherMap[&"plant1"])]))
 		_publish(true)
 	elif sender == LanRoom.HOST_ID:
 		_hud.tell(reason)
@@ -428,7 +422,7 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 
 
 
-## 记录房主战斗中的 [param stream]；植物种植由客机泥土粒子独立播放，僵尸投放在确认入口单独登记。
+## 记录房主战斗中的 [param stream]；种植和僵尸投放只在确认入口定向播放，不广播。
 func _remember_sound(stream: AudioStream) -> void:
 	if _running and _pause_id == 0 and stream != SoundManager.SFXOtherMap[&"plant1"]:
 		var index := _sounds.find(stream) # UI 点击等非角色音效不在表内。
@@ -442,7 +436,7 @@ func _hear(number: int, sounds: PackedInt32Array) -> void:
 	if number == _room.match_number and not _ended:
 		for index: int in sounds: # 无需在客机再次发起攻击或伤害判定。
 			if index >= 0 and index < _sounds.size():
-				var clip := _sounds[index] # plant1 在可靠音效通道中只代表已成功的僵尸投放。
+				var clip := _sounds[index] # plant1 只会定向发给房主确认操作成功的客机本人。
 				SoundManager.play_sfx_with_pool(clip, clip == SoundManager.SFXOtherMap[&"plant1"])
 
 
@@ -483,7 +477,6 @@ func _publish(confirmed: bool) -> void:
 	var state := _rules.snapshot()
 	state.match_number = _room.match_number
 	state.pause_id = _pause_id
-	state.pause_left = ceili(maxi(0, _deadline - Time.get_ticks_msec()) / 1000.0) if _pause_id else 0
 	state.elapsed = _elapsed
 	var entities := _sync.capture() # 本帧全部可见实体的定长记录。
 	var effects := _sync.take_effects() # 同一批次只在一个可靠消息中发送。

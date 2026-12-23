@@ -18,6 +18,14 @@ const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 var _start := 0
 ## 当前已展示比例，范围为 0 至 1。
 var _progress := 0.0
+## 首尾淡入、淡出均包含在五秒读条内，不额外占用等待时间。
+const FADE_MS := 260.0
+## 两行阵容轻微错开出现，各自保留完整的阅读时间。
+const ROW_MS := 280.0
+## 单张卡片淡入滑动的时长，单位为毫秒。
+const CARD_MS := 220.0
+## 本局的两组展示木框，各自持有对应的卡片副本。
+var _banks: Array[BANK] = []
 
 
 ## 预先按 [param rules] 的锁定阵容排版；两端都完成加载后才由房主通知开始。
@@ -30,12 +38,15 @@ func setup(rules: LanDefenseRules) -> void:
 		add_child(bank)
 		bank.setup(rules, plants, false, true)
 		bank.scale = Vector2.ONE * 1.2
+		_banks.append(bank)
 		bank.position = Vector2(roundf((size.x - bank.tray.size.x * bank.scale.x) * 0.5), 91 if plants else 399)
 		var cards := rules.slots(plants) # 空位不填卡，波次仍按实际槽号对齐。
 		for index: int in range(cards.size()): # 只展示卡面，不启用战斗遮罩、快捷键和库存。
 			if cards[index] != null:
 				var card := bank.make_card(cards[index], true) # 卡面与下方候选一致。
 				card.position = bank.slot(index).position - bank.position
+				bank.cards[index] = card
+	_animate(0.0)
 
 
 ## 从原版查看僵尸的位置移回 [param field] 的本方战斗视角，[param plants] 决定最后一张提示。
@@ -46,6 +57,8 @@ func play(field: LanFrontField, plants: bool) -> void:
 	camera.global_position = Vector2(120, 0)
 	camera.force_update_scroll()
 	_start = Time.get_ticks_msec()
+	_progress = 0.0
+	_animate(0.0)
 	show()
 	set_process(true)
 	await countdown_finished
@@ -76,24 +89,59 @@ func play(field: LanFrontField, plants: bool) -> void:
 
 ## [param _delta] 是渲染帧间隔，实际进度由单调时钟计算，掉帧时不会延长倒计时。
 func _process(_delta: float) -> void:
-	_progress = clampf(float(Time.get_ticks_msec() - _start) / DURATION_MS, 0.0, 1.0)
+	var elapsed := clampf(float(Time.get_ticks_msec() - _start), 0.0, DURATION_MS) # 已展示的真实毫秒。
+	_progress = elapsed / DURATION_MS
+	_animate(elapsed)
 	queue_redraw()
 	if _progress >= 1.0:
 		set_process(false)
 		countdown_finished.emit()
 
 
+## 返回 [param elapsed] 毫秒时 [param plants] 阵营木框的平滑显现比例。
+## 两行错开不到一拍，避免下方大组僵尸同时闪入。
+func _row_reveal(elapsed: float, plants: bool) -> float:
+	var start := 70.0 if plants else 180.0 # 植物方先出现，僵尸方随后跟进。
+	return smoothstep(start, start + ROW_MS, elapsed)
+
+
+## [param elapsed] 为真实毫秒。所有淡化与位移直接从同一单调时钟计算，不创建动画计时器或断线后的回调。
+func _animate(elapsed: float) -> void:
+	# 首尾共用整体透明度；最后的淡出直接衔接既有镜头移动。
+	modulate.a = smoothstep(0.0, FADE_MS, elapsed) * (1.0 - smoothstep(DURATION_MS - FADE_MS, DURATION_MS, elapsed))
+	for bank: BANK in _banks: # 上下两行木框各有自己的起始方向。
+		var reveal := _row_reveal(elapsed, bank.plants) # 标题和木框使用相同显现进度。
+		var direction := -1.0 if bank.plants else 1.0 # 两组从相反方向轻轻落位。
+		var resting_y := 91.0 if bank.plants else 399.0 # 原有展示位置，不改变布局。
+		bank.position = Vector2(roundf((size.x - bank.tray.size.x * bank.scale.x) * 0.5), resting_y + direction * (1.0 - reveal) * 14.0)
+		bank.modulate.a = reveal
+		for index: int in range(bank.cards.size()): # 空槽保留，不参与逐张动画。
+			var card := bank.cards[index] # 当前槽位上的展示副本。
+			if card == null:
+				continue
+			# 保留木框的波次分区；组间停顿略长，组内卡片快速错开。
+			var start := (150.0 if bank.plants else 250.0) + bank.groups[index] * 85.0 + minf(index * 26.0, 156.0) # 卡片开始显现的真实毫秒。
+			var appearance := smoothstep(start, start + CARD_MS, elapsed) # 单张卡片平滑出现的比例。
+			card.modulate.a = appearance
+			card.position = bank.slot(index).position - bank.position + Vector2(0, (1.0 - appearance) * 8.0)
+
+
 ## 在距顶部 [param y] 像素的基线绘制居中标题 [param text]，使用阵营色 [param color] 和 [param pixels] 字号。
 func _caption(y: float, text: String, color: Color, pixels: int) -> void:
-	draw_string_outline(FONT, Vector2(0, y), text, HORIZONTAL_ALIGNMENT_CENTER, size.x, pixels, 8, Color("#321f15"))
+	var outline := Color("#321f15") # 描边与文字同步淡化，避免仅剩黑边。
+	outline.a = color.a
+	draw_string_outline(FONT, Vector2(0, y), text, HORIZONTAL_ALIGNMENT_CENTER, size.x, pixels, 8, outline)
 	draw_string(FONT, Vector2(0, y), text, HORIZONTAL_ALIGNMENT_CENTER, size.x, pixels, color)
 
 
 ## 在真实前院上压暗背景，中间按比例铺开草皮并显示剩余整秒。
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#101c21aa"))
-	_caption(76, "植物方阵容", Color("#c3f678"), 32)
-	_caption(384, "僵尸方阵容", Color("#e0c4ff"), 32)
+	var elapsed := _progress * DURATION_MS # 与上方木框动画使用相同真实时间。
+	var plants := _row_reveal(elapsed, true) # 植物方标题透明度与位移比例。
+	var zombies := _row_reveal(elapsed, false) # 僵尸方标题透明度与位移比例。
+	_caption(76 - (1.0 - plants) * 14.0, "植物方阵容", Color(Color("#c3f678"), plants), 32)
+	_caption(384 + (1.0 - zombies) * 14.0, "僵尸方阵容", Color(Color("#e0c4ff"), zombies), 32)
 	var center := size.x * 0.5 # 进度条相对两行卡槽居中。
 	draw_texture_rect(DIRT, Rect2(center - 225, 267, 450, 74), false)
 	if _progress > 0:

@@ -112,7 +112,7 @@ func plant_at(plant_type: CharacterRegistry.PlantType, cell_index: Vector2i) -> 
 	var condition: ResourcePlantCondition = CharacterRegistry.PlantInfo[plant_type][CharacterRegistry.PlantInfoAttribute.PlantConditionResource] # 本种植物的地形和占用要求。
 	if not condition.judge_is_can_plant(cell, plant_type):
 		return false
-	var plant := cell.create_plant(plant_type) as Plant000Base # 只监听实际成功种下的角色。
+	var plant := cell.create_plant(plant_type, false, true, false, false, false) as Plant000Base # 保留种植粒子，声音由房主确认入口通知操作者。
 	if plant == null:
 		return false
 	var bomb := plant.get_node_or_null("BombComponent") as BombComponentBase # 使用爆炸信号，避免按消失位置猜测。

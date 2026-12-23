@@ -52,6 +52,10 @@ var _switches: Dictionary[String, CheckBox] = {}
 var _speed_slider: HSlider
 ## 同步显示当前档位，拖动或重新打开选项时都会更新。
 var _speed_label: Label
+## 阵营揭晓只覆盖本地视口，不改变 Battle 的 RPC 节点生命周期。
+var _role_layer: CanvasLayer
+## 当前揭晓的淡入淡出动画；断线或再战时必须先终止。
+var _role_tween: Tween
 
 
 ## 填充地址列表并连接本地操作。只有主动创建或加入房间才会打开网络连接。
@@ -73,7 +77,7 @@ func _ready() -> void:
 	_refresh()
 
 
-## 在入树前移除原控制台的单机脚本和信号接收者，仅复用背景、字体、复选框与关闭按钮。
+## 在入树前移除原控制台的单机脚本和信号接收者，复用背景、字体、复选框与关闭按钮；倍速行与单机暂停菜单共享纯界面场景。
 func _build_console() -> void:
 	var source := preload("res://scenes/main/control_canvas_layer.tscn").instantiate() # 不让单机控制台执行初始化。
 	_console = source.get_node("OptionBG")
@@ -94,19 +98,22 @@ func _build_console() -> void:
 		section.add_child(box)
 		_switches[key] = box
 	template.free()
-	_speed_label = Label.new()
-	section.add_child(_speed_label)
-	_speed_slider = HSlider.new()
+	var speed_row := preload("res://scenes/ui/time_scale_row.tscn").instantiate() as Control # 复用原版滑轨皮肤、宽度与同一行的标签布局。
+	section.add_child(speed_row)
+	_speed_label = speed_row.get_node("Label")
+	_speed_label.add_theme_color_override("font_color", Color.BLACK)
+	# 浅色大厅纸面不需要单机墓碑菜单上的阴影与粗描边。
+	_speed_label.add_theme_constant_override("outline_size", 0)
+	_speed_label.add_theme_constant_override("shadow_offset_x", 0)
+	_speed_label.add_theme_constant_override("shadow_offset_y", 0)
+	_speed_label.mouse_filter = MOUSE_FILTER_IGNORE
+	_speed_slider = speed_row.get_node("HSlider")
 	_speed_slider.min_value = LanRoom.NORMAL_SPEED
 	_speed_slider.max_value = LanRoom.MAX_SPEED
 	_speed_slider.step = 1.0
-	_speed_slider.tick_count = LanRoom.MAX_SPEED - LanRoom.NORMAL_SPEED + 1
-	_speed_slider.ticks_on_borders = true
-	_speed_slider.custom_minimum_size = Vector2(260, 32)
+	_speed_slider.value_changed.connect(_change_speed)
 	_speed_slider.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_speed_slider.tooltip_text = "拖动选择 1、2 或 3 倍速；只影响本房间的对战。"
-	_speed_slider.value_changed.connect(_change_speed)
-	section.add_child(_speed_slider)
 	_console.get_node("Label").text = "对战选项"
 	_console.get_node("TextureButton").pressed.connect(_close_console)
 	_console.hide()
@@ -122,7 +129,7 @@ func _open_console() -> void:
 	for key: String in _switches: # 回填不触发网络发布。
 		_switches[key].set_pressed_no_signal(_room.enabled_options.has(key))
 	_speed_slider.set_value_no_signal(_room.match_speed)
-	_speed_label.text = "对局速率：%d 倍速" % _room.match_speed
+	_speed_label.text = "倍速 %.1f 倍" % float(_room.match_speed)
 	$Board.hide()
 	_console.show()
 
@@ -136,7 +143,7 @@ func _toggle_option(enabled: bool, key: String) -> void:
 func _change_speed(value: float) -> void:
 	_room.set_match_speed(roundi(value))
 	_speed_slider.set_value_no_signal(_room.match_speed)
-	_speed_label.text = "对局速率：%d 倍速" % _room.match_speed
+	_speed_label.text = "倍速 %.1f 倍" % float(_room.match_speed)
 
 
 ## 关闭控制台并恢复建房或等待界面。
@@ -145,9 +152,9 @@ func _close_console() -> void:
 	$Board.show()
 
 
-## 收到房主确认的 [param _plant_player_id] 和 [param _zombie_player_id] 后切换到玩法场景。
-## 战场从同一房间读取阵营，失败时释放连接并返回大厅。
-func _enter_battle(_plant_player_id: int, _zombie_player_id: int) -> void:
+## 收到房主确认的 [param plant_player_id] 和 [param _zombie_player_id] 后立即挂载玩法场景。
+## 先显示本机阵营再渐变到已挂载的选卡界面，避免因本机演出时间不同而错过对方的联机请求。
+func _enter_battle(plant_player_id: int, _zombie_player_id: int) -> void:
 	if is_instance_valid(_battle):
 		return
 	# 只装载本机已配置的场景，固定节点名使双方 RPC 相对路径一致。
@@ -159,11 +166,94 @@ func _enter_battle(_plant_player_id: int, _zombie_player_id: int) -> void:
 	_battle.name = "Battle"
 	$Board.hide()
 	$Lawn.hide()
+	_show_role_reveal(multiplayer.get_unique_id() == plant_player_id)
 	add_child(_battle)
+
+
+## 展示 [param plants] 所代表的本机阵营。在选卡层之上临时覆盖草坪背景、阵营文字和过渡，不参与 RPC 或双方确认流程。
+func _show_role_reveal(plants: bool) -> void:
+	_clear_role_reveal()
+	_role_layer = CanvasLayer.new()
+	_role_layer.layer = 120 # 高于战场 HUD 的 100 层。
+	add_child(_role_layer)
+	var veil := Control.new() # 遮罩完全退出前拦截候选卡、确认按钮的鼠标点击。
+	veil.theme = theme
+	_role_layer.add_child(veil)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.mouse_filter = Control.MOUSE_FILTER_STOP
+	var lawn := TextureRect.new() # 与大厅共用的草坪纹理，淡出时才逐渐露出已经挂载的选卡画面。
+	lawn.texture = $Lawn.texture
+	lawn.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	lawn.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	lawn.modulate = Color("#626662")
+	lawn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.add_child(lawn)
+	lawn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var shade := ColorRect.new() # 降低背景亮度，突出玩家阵营卡片。
+	shade.color = Color(0.06, 0.08, 0.06, 0.58)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new() # 以视口中心排布，窗口拉伸时仍能完整显示。
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var card := TextureRect.new() # 复用单机 PanelDialogBG 的墓碑素材，不创建独立的 UI 美术。
+	card.texture = preload("res://assets/image/ui/ui_main_game_menu/UI_BG/dialog_BG.png")
+	card.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	card.stretch_mode = TextureRect.STRETCH_SCALE
+	card.custom_minimum_size = card.texture.get_size() * 1.35 # 整体等比放大，保持原版浮雕比例。
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(card)
+	var accent := GREEN_COLOR if plants else ZOMBIE_COLOR # 使用房间阵营标记的同款色彩。
+	var content := CenterContainer.new() # 将文字置于原版墓碑的深色内框，避开顶端骷髅和底部石座。
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(content)
+	content.anchor_left = 0.12
+	content.anchor_right = 0.87
+	content.anchor_top = 0.25
+	content.anchor_bottom = 0.68
+	var rows := VBoxContainer.new() # 阵营标题、身份与任务统一居中。
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rows.add_theme_constant_override("separation", 7)
+	content.add_child(rows)
+	_add_reveal_label(rows, "阵营已确定", 22, Color("#f2d8ac"))
+	_add_reveal_label(rows, "你是植物方" if plants else "你是僵尸方", 37, accent)
+	_add_reveal_label(rows, "布置防线，守住你的房子" if plants else "率领僵尸，突破对手的防线", 19, Color.WHITE)
+	_add_reveal_label(rows, "即将进入选卡…", 17, Color("#d6cfc4"))
+	card.modulate.a = 0.0
+	_role_tween = create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_role_tween.tween_property(card, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_role_tween.tween_interval(1.30)
+	_role_tween.tween_property(veil, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_role_tween.finished.connect(_clear_role_reveal)
+
+
+## 向 [param rows] 添加居中文案 [param title]，字号 [param pixels] 和颜色 [param color] 仅作用于阵营揭晓。
+func _add_reveal_label(rows: VBoxContainer, title: String, pixels: int, color: Color) -> void:
+	var label := Label.new() # 每条文案都不接管遮罩的输入。
+	label.text = title
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", pixels)
+	label.add_theme_color_override("font_color", color)
+	rows.add_child(label)
+
+
+## 立即移除过渡层并终止动画。结束、断线或客机重新加入时绝不保留上一局遮罩。
+func _clear_role_reveal() -> void:
+	if _role_tween != null:
+		_role_tween.kill()
+		_role_tween = null
+	if is_instance_valid(_role_layer):
+		remove_child(_role_layer)
+		_role_layer.queue_free()
+		_role_layer = null
 
 
 ## 对方断开或主动退出时立即撤下战场，避免旧节点继续收发消息或占用全局战场引用。
 func _exit_battle() -> void:
+	_clear_role_reveal()
 	_battle.queue_free()
 	remove_child(_battle)
 	get_viewport().canvas_transform = Transform2D.IDENTITY
@@ -233,6 +323,18 @@ func _go_back() -> void:
 		get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.StartMenu])
 	else:
 		_room.leave_room()
+
+
+## 阵营揭晓时拦截 [param event] 的确认和取消键，防止旧焦点通过 Enter 或手柄提前提交阵容。
+## Esc 仍可直接离开房间，清理流程与正常退出一致。
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(_role_layer):
+		return
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_room.leave_room.call_deferred()
+	elif event.is_action("ui_accept"):
+		get_viewport().set_input_as_handled()
 
 
 ## 键盘返回与界面按钮使用同一清理流程，仅处理尚未被输入框消耗的 [param event]。

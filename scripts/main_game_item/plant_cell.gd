@@ -159,7 +159,8 @@ func imitater_create_plant(plant_type:CharacterRegistry.PlantType, is_plant_star
 ##[is_plant_start_effect:bool] 是否有种植特效
 ##[is_imitater_material:bool] 是否为模仿者材质
 ##[is_zombie_mode:bool] 是否为我是僵尸模式
-func create_plant(plant_type:CharacterRegistry.PlantType, is_imitater:=false, is_plant_start_effect:=true, is_imitater_material:=false, is_zombie_mode:=false) -> Plant000Base:
+## [param play_placement_sound] 为 false 时只展示种植粒子，不自行播放种植音效；单机默认行为不变。
+func create_plant(plant_type:CharacterRegistry.PlantType, is_imitater:=false, is_plant_start_effect:=true, is_imitater_material:=false, is_zombie_mode:=false, play_placement_sound:=true) -> Plant000Base:
 	var plant_condition:ResourcePlantCondition
 	var plant :Plant000Base
 	plant_condition = Global.character_registry.get_plant_info(plant_type, CharacterRegistry.PlantInfoAttribute.PlantConditionResource)
@@ -204,12 +205,13 @@ func create_plant(plant_type:CharacterRegistry.PlantType, is_imitater:=false, is
 
 	if is_plant_start_effect:
 		## 种植特效
-		var plant_start_effect_scene:Node2D
+		var plant_start_effect_scene: PlantStartEffect # 保留原粒子场景，只允许调用方独立控制音效。
 		## 当前地形为水或者睡莲
 		if curr_condition & 8 or curr_condition & 16:
 			plant_start_effect_scene = SceneRegistry.PLANT_START_EFFECT_WATER.instantiate()
 		else:
 			plant_start_effect_scene = SceneRegistry.PLANT_START_EFFECT.instantiate()
+		plant_start_effect_scene.play_sound = play_placement_sound
 		plant.body.add_child(plant_start_effect_scene)
 
 	if not is_imitater:

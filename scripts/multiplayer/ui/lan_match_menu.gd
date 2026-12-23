@@ -8,6 +8,9 @@ signal leave
 ## 结算后同意在原房间再战。
 signal again
 
+## 联机复用按钮的全幅标题布局。
+const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
+
 ## 与种植、投放等卡片操作分开的菜单请求编号。
 enum Request { Pause = 10, Resume, Urge, Surrender }
 ## 同一窗口互斥显示设置、确认、暂停或结算。
@@ -27,7 +30,7 @@ var pause_button: BaseButton
 var secondary: BaseButton
 ## 单机底部大按钮，暂停时只有申请人能继续。
 var primary: BaseButton
-## 对话框标题和倒计时；绑定窗口时才创建。
+## 对话框标题；暂停时显示发起状态，不显示倒计时。
 var title: Label
 ## 二次确认、催促短句及结算原因；绑定窗口时才创建。
 var detail: Label
@@ -47,6 +50,7 @@ func _bind(button: BaseButton, callback: Callable) -> void:
 		button.pressed.disconnect(link.callable)
 	button.pressed.connect(callback)
 	button.focus_mode = FOCUS_NONE
+	CAPTION.center(button)
 
 
 ## 将 [param field] 当前局的入口和窗口移动到联机层，原场景资源不受影响。
@@ -154,16 +158,16 @@ func _primary() -> void:
 			toggle()
 
 
-## 根据 [param active] 更新显示，由 [param mine] 区分发起人，[param left] 为剩余秒数。
-func set_pause(active: bool, mine: bool, left: int) -> void:
+## 根据 [param active] 更新无限时暂停页，[param mine] 区分继续与催促操作。
+func set_pause(active: bool, mine: bool) -> void:
 	if active:
 		if page != Page.Paused:
 			owner_pause = mine
 			_show_page(Page.Paused)
 			primary.get_node("Label").text = "继续游戏" if mine else "催促"
-			detail.text = "只有你可以提前继续。" if mine else "可以催促对方继续游戏。"
+			detail.text = "不限时，点击「继续游戏」即可恢复。" if mine else "等待对方继续，你可以点击「催促」。"
 			SoundManager.play_other_SFX("pause")
-		title.text = ("已暂停  %d 秒" if mine else "对方暂停  %d 秒") % left
+			title.text = "已暂停" if mine else "对方已暂停"
 	elif page == Page.Paused:
 		_show_page(Page.Closed)
 

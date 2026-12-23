@@ -183,7 +183,7 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 		# 名额以房主确认的当前累计剩余次数为准，连点发送期间不预扣。
 		if _remaining(_cards[_selected].content_id) <= 0:
 			_selected = -1
-	menu.set_pause(state.pause_id != 0, state.pause_id == multiplayer.get_unique_id(), state.pause_left)
+	menu.set_pause(state.pause_id != 0, state.pause_id == multiplayer.get_unique_id())
 	if _selected != -1:
 		_position_preview()
 	bank.refresh(state, _rules, _selected)

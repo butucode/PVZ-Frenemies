@@ -1,6 +1,8 @@
 ## 单机选卡和战斗共用的卡槽外观。只取场景控件与卡片副本，费用和冷却由联机快照驱动。
 extends Control
 
+## 联机选卡操作按钮的全幅标题布局。
+const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
 ## 单机普通卡槽，包含阳光标牌、空槽、候选底板和开始按钮。
 const NATIVE := preload("res://scenes/card_slot/card_slot_norm.tscn")
 ## 卡片在单机卡槽中的宽度及高度。
@@ -67,6 +69,8 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool, showcase := fa
 			if child.name not in [&"CancalCardButton", &"TextureButton", &"ReCardButton"]:
 				child.free()
 		chooser.get_node("ReCardButton/Label").text = "离开房间"
+		for button: BaseButton in chooser.get_children(): # 带独立标题的按钮按实际尺寸居中。
+			CAPTION.center(button)
 	source.free()
 	add_child(tray)
 	if choosing:

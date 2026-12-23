@@ -503,7 +503,9 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 		view.is_idle = false
 		view.hp_component.visible = _show_plants if view is Plant000Base else _show_zombies
 		if view is Plant000Base:
-			view.body.add_child(SceneRegistry.PLANT_START_EFFECT.instantiate())
+			var effect := SceneRegistry.PLANT_START_EFFECT.instantiate() as PlantStartEffect # 镜像粒子不播放种植音，避免对手或操作方重复听到。
+			effect.play_sound = false
+			view.body.add_child(effect)
 	elif view is Sun:
 		view.get_node("Button").disabled = true
 		view.z_index = 4002

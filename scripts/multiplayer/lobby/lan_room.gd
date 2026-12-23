@@ -21,7 +21,7 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 14
+const PROTOCOL_VERSION: int = 15
 ## 房主滑杆的最低、最高档位；1 代表正常游戏时间。
 const NORMAL_SPEED := 1
 ## 物理模拟加速的最高档位，超过范围的房间消息不生效。
