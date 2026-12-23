@@ -4,10 +4,10 @@ class_name LanBattle
 
 ## 单机菜单的联机操作适配。
 const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
-## 经典攻防按三次解锁递进，复用单机曲库的白天、小游戏和头目战。
-const MUSIC := [ConstLevelData.GameBGM.FrontDay, ConstLevelData.GameBGM.MiniGame, ConstLevelData.GameBGM.Boss]
-## 已切换的零基波号，休整、暂停和同波的快照不重新播放。
-var _music_wave := -1
+## 两端从房主确认的实际投放同步本地音乐与末波警告，不发送额外网络事件。
+const WAVE_MUSIC := preload("res://scripts/multiplayer/battle/lan_wave_music.gd")
+## 当前比赛的演出播放器，结束后和战场一起释放。
+var _wave_music: WAVE_MUSIC
 ## 两端从本地角色和命中音效表生成相同的列表，网络只传索引。
 var _sounds: Array[AudioStream] = []
 ## 仅房主积累自上一帧以来实际播放的战斗音效，下一次发布时成批发送。
@@ -99,6 +99,8 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_ending_sound.bus = &"SFX"
 	add_child(_ending_sound)
+	_wave_music = WAVE_MUSIC.new()
+	add_child(_wave_music)
 	# 房主从本局参数副本取值，客机使用握手通过的本地参数。
 	var config := _room.mode_config as ClassicDefenseConfig
 	if _room.is_host:
@@ -386,14 +388,6 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 		_rejected.rpc_id(sender, reason)
 
 
-## 切换 [param wave] 对应的单机曲目，后续扩充波次时沿用最终曲。
-func _play_wave(wave: int) -> void:
-	if _music_wave == wave:
-		return
-	_music_wave = wave
-	var song: ConstLevelData.GameBGM = MUSIC[clampi(wave, 0, MUSIC.size() - 1)] # 波次从零开始。
-	SoundManager.play_bgm_if_changed(load(ConstLevelData.GameBGMMap[song]) as AudioStream)
-
 
 ## 只记录房主在战斗中的 [param stream]，命中、发射、啃食等均由单机组件实际触发。
 func _remember_sound(stream: AudioStream) -> void:
@@ -539,9 +533,8 @@ func _show(state: Dictionary, entities: PackedInt32Array) -> void:
 		print("[LAN] 开始同步战场")
 		_hud.show()
 		_hud.set_process_input(true)
-		_play_wave(state.wave)
-	if state.phase == LanDefenseRules.Phase.Deploying:
-		_play_wave(state.wave)
+	if state.phase != LanDefenseRules.Phase.Finished:
+		_wave_music.present(state, _field.ui_remind_word)
 	_hud.refresh(state, entities)
 	if state.phase == LanDefenseRules.Phase.Finished:
 		print("[LAN] 对战结束，局号 ", _room.match_number, "，波次 ", state.wave + 1, "，获胜阵营 ", state.winner)
@@ -556,11 +549,12 @@ func _show(state: Dictionary, entities: PackedInt32Array) -> void:
 func _present_end(state: Dictionary) -> void:
 	if not is_inside_tree():
 		return
+	_wave_music.finish_cues()
 	if state.surrendered:
 		_show_result()
 		return
 	if state.winner == BattleModeBase.Faction.Zombie:
-		SoundManager.bgm_play.stop()
+		_wave_music.stop_music()
 		_sync.enter_house(state.get("intruder", 0), state.get("intruder_type", 1))
 		_field.camera_2d.process_mode = Node.PROCESS_MODE_ALWAYS
 		await get_tree().create_timer(1.0).timeout
@@ -625,7 +619,7 @@ func _collect(number: int) -> void:
 	if not is_instance_valid(_trophy):
 		return
 	_collected = true
-	SoundManager.bgm_play.stop()
+	_wave_music.stop_music()
 	_drop.kill()
 	_trophy.play_pickup(get_viewport().get_visible_rect().size * 0.5)
 	await get_tree().create_timer(5.0).timeout
@@ -652,7 +646,7 @@ func _show_result() -> void:
 		reason = "对方已投降" if won else "你已投降"
 	_hud.menu.show()
 	_hud.menu.result(won, reason)
-	SoundManager.bgm_play.stop()
+	_wave_music.stop_music()
 	if state.surrendered:
 		if not won:
 			_play_ending(preload("res://assets/audio/SFX/progress/losemusic.ogg"))
