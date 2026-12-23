@@ -4,8 +4,8 @@ class_name Plant010SunShroom
 @onready var create_sun_component: CreateSunComponent = $CreateSunComponent
 @onready var grow_timer: SpeedTimer = $GrowTimer
 
-## 成长所需时间
-@export var time_grow:float = 100
+## 幼体到成体的基础游戏秒数（PC 原版 120 秒）。
+@export var time_grow:float = 120
 ## 小阳光价值
 @export var mini_sun_value := 15
 ## 正常阳光价值

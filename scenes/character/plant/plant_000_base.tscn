@@ -154,6 +154,7 @@ size = Vector2(40, 80)
 
 [node name="Plant000Base" node_paths=PackedStringArray("node_no_change_direction") instance=ExtResource("1_e772o")]
 script = ExtResource("2_4jr4d")
+random_speed_range = Vector2(1, 1)
 plant_type = 0
 init_be_attack_status = 1
 is_sleep_in_day = false

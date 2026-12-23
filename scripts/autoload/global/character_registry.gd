@@ -319,7 +319,7 @@ const PlantInfo = {
 	PlantType.P022Caltrop: {
 		PlantInfoAttribute.PlantName: "Caltrop",
 		PlantInfoAttribute.CoolTime: 7.5,
-		PlantInfoAttribute.SunCost: 125,
+		PlantInfoAttribute.SunCost: 100,
 		PlantInfoAttribute.PlantConditionResource : preload("res://resources/character_resource/plant_condition/022_caltrop.tres"),
 		PlantInfoAttribute.PlantScenes : preload("res://scenes/character/plant/plant_022_caltrop.tscn")
 		},
@@ -333,7 +333,7 @@ const PlantInfo = {
 	PlantType.P024TallNut: {
 		PlantInfoAttribute.PlantName: "TallNut",
 		PlantInfoAttribute.CoolTime: 30.0,
-		PlantInfoAttribute.SunCost: 175,
+		PlantInfoAttribute.SunCost: 125,
 		PlantInfoAttribute.PlantConditionResource : preload("res://resources/character_resource/plant_condition/000_common_plant_land.tres"),
 		PlantInfoAttribute.PlantScenes : preload("res://scenes/character/plant/plant_024_tall_nut.tscn")
 		},
@@ -412,7 +412,7 @@ const PlantInfo = {
 	PlantType.P035CornPult: {
 		PlantInfoAttribute.PlantName: "CornPult",
 		PlantInfoAttribute.CoolTime: 7.5,
-		PlantInfoAttribute.SunCost: 125,
+		PlantInfoAttribute.SunCost: 100,
 		PlantInfoAttribute.PlantConditionResource :  preload("res://resources/character_resource/plant_condition/000_common_plant_land.tres"),
 		PlantInfoAttribute.PlantScenes : preload("res://scenes/character/plant/plant_035_corn_pult.tscn")
 		},

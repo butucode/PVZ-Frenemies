@@ -16,9 +16,18 @@ var plant_cell_next:PlantCell
 ## 目标位置
 var attack_target_global_pos:Vector2
 
-## 充能cd
-@export var charge_cd:float = 35
-var charge_cd_timer:Timer
+## 发射到再次可用的基础充能总时长（秒），含装填动画。
+@export var charge_cd:float = 34.75
+## 初次种植到可发射的基础游戏秒数。
+@export var first_charge_cd:float = 6.25
+## 当前资源 CobCannon_charge 的装填时间；独立计时只负责动画前的等待。
+const CHARGE_ANIMATION_SECONDS: float = 1.16667
+## 一次装填前等待计时器，始终使用正常倍率下的游戏秒数。
+var charge_cd_timer:SpeedTimer
+## 独立的总充能计时器，防止动画混合/帧边界提前允许发射。
+var charge_ready_timer:SpeedTimer
+## 当前装填动画是否已经走完；只有它与总计时均完成才允许手动发射。
+var _charge_animation_finished: bool = false
 
 @export_group("动画状态")
 ## 是否有子弹
@@ -40,13 +49,29 @@ func ready_norm():
 	signal_character_death.connect(plant_cell_next.one_plant_free.bind(self))
 
 
-	charge_cd_timer = Timer.new()
-	charge_cd_timer.wait_time = charge_cd
-	charge_cd_timer.one_shot = false
+	charge_cd_timer = SpeedTimer.new()
+	charge_cd_timer.one_shot = true
 	charge_cd_timer.autostart = false
 	add_child(charge_cd_timer)
-	# 连接超时信号
+	charge_ready_timer = SpeedTimer.new()
+	charge_ready_timer.one_shot = true
+	charge_ready_timer.autostart = false
+	add_child(charge_ready_timer)
+	# 初始种植先进入空仓状态，展示/花园版本不经过 ready_norm。
+	is_bullet = false
+	is_charge = false
+	# 战斗动画状态机由空仓等待开始，不播放发射动画。
+	var playback: AnimationNodeStateMachinePlayback = $AnimationTree.get("parameters/StateMachine/playback")
+	playback.start(&"CobCannon_unarmed_idle")
 	charge_cd_timer.timeout.connect(_on_charge_cd_timer_timeout)
+	charge_ready_timer.timeout.connect(_try_mark_charged)
+	signal_update_speed.connect(charge_cd_timer.set_speed_scale)
+	signal_update_speed.connect(charge_ready_timer.set_speed_scale)
+	# 进入战场时两套计时器使用同一角色速度，避免视觉与可发射时间漂移。
+	var speed_product: float = GlobalUtils.get_dic_product(influence_speed_factors)
+	charge_cd_timer.set_speed_scale(speed_product)
+	charge_ready_timer.set_speed_scale(speed_product)
+	_begin_charge_wait(first_charge_cd)
 
 	area_2d_mouse.visible = true
 	print("创建加农炮")
@@ -68,6 +93,14 @@ func cob_cannon_bright_dark():
 	tween.tween_property(cob_cannon_cob, "modulate", bright_modulate, 0.5)
 
 
+## [param total_seconds] 从现在到可使用的总游戏秒数，扣除装填动画自身所占时间。
+func _begin_charge_wait(total_seconds: float) -> void:
+	_charge_animation_finished = false
+	charge_ready_timer.start_scaled(total_seconds)
+	charge_cd_timer.start_scaled(maxf(total_seconds - CHARGE_ANIMATION_SECONDS, 0.001))
+
+
+## 等待计时后启动装填动画；充能完成回调才允许再次点击。
 func _on_charge_cd_timer_timeout():
 	is_charge = true
 
@@ -76,13 +109,15 @@ func ready_norm_signal_connect():
 	super()
 	cob_cannon_target.signal_cannon_fire.connect(attack_start)
 
-## 开始攻击,获取攻击位置
+## [param target_global_pos] 本次炮击的世界坐标；未装填时忽略请求。
 func attack_start(target_global_pos:Vector2):
+	if not is_bullet:
+		return
 	self.attack_target_global_pos = target_global_pos
 	is_bullet = false
 	is_attack = true
 	is_charge = false
-	charge_cd_timer.start()
+	_begin_charge_wait(charge_cd)
 
 ## 发射子弹
 func shoot_bullet():
@@ -95,9 +130,17 @@ func shoot_bullet():
 
 	SoundManager.play_character_SFX("coblaunch")
 
-## 充能完毕
+## 充能动画结束；视觉动作完成不代表总充能时长已经满足。
 func charge_end():
-	is_bullet = true
+	_charge_animation_finished = true
+	is_charge = false
+	_try_mark_charged()
+
+
+## 动画与总时长均满足时才开放下一次瞄准；未入战的展示植物没有计时器。
+func _try_mark_charged() -> void:
+	if _charge_animation_finished and is_instance_valid(charge_ready_timer) and charge_ready_timer.is_stopped():
+		is_bullet = true
 
 #region 鼠标交互
 func _on_area_2d_mouse_entered() -> void:

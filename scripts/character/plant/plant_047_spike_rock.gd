@@ -39,5 +39,9 @@ func _attack_once():
 ## 被压扁
 ## [character:Character000Base] 发动攻击的角色
 func be_flattened_from_enemy(character:Character000Base):
-	character.be_caltrop()
+	# 原版地刺王承受巨人砸击时反伤20；车辆仍走原有爆胎入口。
+	if character is Zombie024Gargantuar:
+		character.be_attacked_bullet(20, BulletRegistry.AttackMode.Real, true, false)
+	else:
+		character.be_caltrop()
 	hp_component.Hp_loss(int(hp_component.max_hp/9.0),BulletRegistry.AttackMode.Norm, true)

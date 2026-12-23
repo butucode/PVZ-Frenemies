@@ -7,8 +7,8 @@ func _ready() -> void:
 	super()
 	can_attack_zombie_status = 1
 
-## 攻击间隔后触发执行攻击
-func _on_bullet_attack_cd_timer_timeout() -> void:
+## 公共攻击计时器重新抽取间隔后触发具体攻击动作。
+func _trigger_attack() -> void:
 	if is_rise:
 		animation_tree.set("parameters/StateMachine/BlendTree 2/OneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	else:

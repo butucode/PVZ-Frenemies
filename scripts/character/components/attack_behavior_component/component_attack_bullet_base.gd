@@ -19,7 +19,10 @@ var is_lane:=true
 @export var attack_para:StringName= &"parameters/OneShot/request"
 ### TODO:子弹攻击伤害(为正数时可以给子弹赋值,默认为子弹攻击力)
 #@export var attack_value_bullet:int = -1
+## 射击周期最大值（正常倍率下的游戏秒数）。
 @export var attack_cd:float = 1.5
+## 每轮独立随机缩短的时间范围（秒）；原版射手、投手均为最多0.14秒。设为0可维持固定间隔。
+@export_range(0.0, 1.0, 0.01, "or_greater") var attack_cd_random_span:float = 0.14
 ## 攻击子弹类型
 @export var attack_bullet_type:BulletRegistry.BulletType = BulletRegistry.BulletType.Bullet001Pea
 ## 子弹生产位置
@@ -37,6 +40,8 @@ func _ready() -> void:
 	super()
 	# 基础周期不含倍率；同步已有速度因素，避免等待下一次速度信号才生效。
 	bullet_attack_cd_timer.base_wait_time = attack_cd
+	# 每轮重新抽取基础周期，而不是由原生循环重复上一次值。
+	bullet_attack_cd_timer.one_shot = true
 	owner_update_speed(GlobalUtils.get_dic_product(owner.influence_speed_factors))
 	if is_instance_valid(Global.main_game):
 		bullets = Global.main_game.bullets
@@ -46,31 +51,69 @@ func _ready() -> void:
 	can_attack_zombie_status = detect_component.can_attack_zombie_status
 	## 是否使用行属性进行攻击判断
 	is_lane = detect_component.is_lane
+	# 原版植物触发时钟自种植起循环；无敌人时只跳过发射，并不重置时钟相位。
+	if _can_tick_without_target():
+		_start_clock()
 
 
 ## SpeedTimer 保留当前进度并处理零速，调用方不再换算剩余时间或修改 paused。
 func owner_update_speed(speed_product:float):
 	bullet_attack_cd_timer.set_speed_scale(speed_product)
 
-## 开始攻击
+## 植物正常出战且组件未禁用时，攻击触发时钟无需等目标进入范围即可运行。
+## 僵尸投手继续沿用既有索敌后计时规则，保持两类角色的平衡互不干扰。
+func _can_tick_without_target() -> bool:
+	return owner is Plant000Base and owner.character_init_type == Character000Base.E_CharacterInitType.IsNorm and is_enabling
+
+
+## 以随机初始相位启动触发时钟；原版植物首轮范围0至最大周期，僵尸保持旧首轮短等待。
+func _start_clock() -> void:
+	if not is_enabling or not bullet_attack_cd_timer.is_stopped():
+		return
+	# 正常出战植物以厘秒整数抽样初始相位；僵尸仍用原有0至三分之一周期。
+	var initial_delay: float = randi_range(0, maxi(roundi(attack_cd * 100.0), 0)) * 0.01 if _can_tick_without_target() else randf_range(0.0, attack_cd / 3.0)
+	bullet_attack_cd_timer.start_scaled(maxf(initial_delay, 0.001))
+
+
+## 开始攻击。已有正常运行的触发时钟时不重新抽取首发时间。
 func attack_start():
 	super()
-	# 首次随机等待也使用同一个可变速计时器，停攻会一起取消，避免旧协程迟到重启攻击。
-	if bullet_attack_cd_timer.is_stopped():
-		bullet_attack_cd_timer.start_scaled(maxf(randf_range(0, attack_cd / 3.0), 0.001))
-		# 仅第一轮使用短等待；修改基础周期不会重置当前进度，之后原生循环使用完整冷却。
-		bullet_attack_cd_timer.base_wait_time = attack_cd
+	_start_clock()
 
-## 结束攻击
+
+## 结束攻击。植物无攻击目标时继续计时；睡眠、死亡等禁用会停止时钟。
 func attack_end():
 	super()
-	bullet_attack_cd_timer.stop()
+	if _can_tick_without_target():
+		_start_clock()
+	else:
+		bullet_attack_cd_timer.stop()
 	set_cancel_attack()
 
 
-## 攻击间隔后触发执行攻击
+## 抽取下一次独立触发周期（游戏秒）；原版范围按厘秒离散，兼容小于一厘秒的自定义配置。
+func _next_attack_interval() -> float:
+	# 本轮周期上限、下限都要求为正数。
+	var upper: float = maxf(attack_cd, 0.001)
+	var lower: float = maxf(upper - attack_cd_random_span, 0.001)
+	if is_equal_approx(lower, upper):
+		return upper
+	# 整厘秒的取值区间（1cs=0.01s），与原版1.36—1.50、2.86—3.00等分布一致。
+	var first_cs: int = ceili(lower * 100.0 - 0.00001)
+	var last_cs: int = floori(upper * 100.0 + 0.00001)
+	return randi_range(first_cs,last_cs) * 0.01 if first_cs <= last_cs else randf_range(lower,upper)
+
+
+## 当前一次触发时钟到期：重抽下一周期，并仅在可攻击时发射。
 func _on_bullet_attack_cd_timer_timeout() -> void:
-	# 在这里调用实际攻击逻辑
+	if not is_enabling or (not is_attack_res and not _can_tick_without_target()):
+		return
+	bullet_attack_cd_timer.start_scaled(_next_attack_interval())
+	if is_attack_res:
+		_trigger_attack()
+
+## 交由具体攻击子类选择攻击动作；每轮随机周期已由公共入口重新启动。
+func _trigger_attack() -> void:
 	animation_tree.set(attack_para, AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 func set_cancel_attack():

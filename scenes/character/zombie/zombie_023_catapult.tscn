@@ -1953,6 +1953,7 @@ libraries = {
 script = ExtResource("60_5b35i")
 attack_para = &"parameters/StateMachine/BlendTree/OneShot/request"
 attack_cd = 4.0
+attack_cd_random_span = 0.0
 attack_bullet_type = 13
 markers_2d_bullet = [NodePath("../Body/BodyCorrect/Marker2D")]
 attack_sfx = &"basketball"

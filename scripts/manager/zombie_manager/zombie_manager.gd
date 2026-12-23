@@ -822,19 +822,30 @@ func delete_prepare_show_zombies():
 
 #region 植物调用相关，寒冰菇\火爆辣椒\三叶草
 ## 寒冰菇处理普通僵尸及所有存活僵王；各僵王自行检查受击窗口。[br]
-## [param time_ice] 完全冻结时长，单位为游戏秒。[br]
-## [param time_decelerate] 解冻后的减速时长，单位为游戏秒。
+## [param time_ice] 普通未减速目标的最大冻结时长（默认6游戏秒）。[br]
+## [param time_decelerate] 最大冻结之后的减速时长；两参数之和是每次作用的完整控制时长。[br]
+## 普通未减速目标冻结4–6秒、已减速目标冻结3–4秒（默认值）；缩短的冻结时间由后续减速补足。
 func ice_all_zombie(time_ice:float, time_decelerate: float):
 	# 保留寒冰菇对珊瑚出怪的抑制计时。
 	is_ice = true
 	start_ice_timer(time_ice)
+	# 本次冻结与解冻后减速的总时长；默认PC原版20秒。
+	var total_control: float = time_ice + time_decelerate
 	# 当前行的普通僵尸列表；僵王由独立集合登记。
 	for zombie_row:Array in all_zombies_2d:
 		if zombie_row.is_empty():
 			continue
 		# 当前接受冻结效果的普通僵尸。
-		for zombie:Zombie000Base in zombie_row:
-			zombie.be_ice_freeze(time_ice, time_decelerate)
+		for zombie:Zombie000Base in zombie_row.duplicate():
+			# 冻结伤害可能同步移除本行角色；遍历快照避免漏击后续目标。
+			if not is_instance_valid(zombie) or zombie.is_death or zombie.is_queued_for_deletion():
+				continue
+			# 冻结状态亦视作已减速；仍由目标自身的受击方法处理免疫。
+			var already_slow: bool = zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.IceDecelerateSpeed, 1.0) < 1.0 \
+				or zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.IceFreezeSpeed, 1.0) < 1.0
+			# 普通目标每次独立随机冻结，已有减速则缩短冻结，但总体控制时长不变。
+			var freeze_seconds: float = randf_range(time_ice * 0.5, time_ice * 2.0 / 3.0) if already_slow else randf_range(time_ice * 2.0 / 3.0, time_ice)
+			zombie.be_ice_freeze(freeze_seconds, total_control - freeze_seconds)
 	# 僵王不加入普通僵尸列表，避免重复计数或受到普通僵尸的删除规则影响。
 	# 每只存活僵王只接收一次本次全场冻结。
 	for boss: ZB000Base in get_living_bosses():

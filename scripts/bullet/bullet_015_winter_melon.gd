@@ -3,7 +3,7 @@ class_name Bullet015WinterMelon
 
 
 ## 直接命中与溅射共享的减速持续秒数。
-@export var time_be_decelerated :float = 3.0
+@export var time_be_decelerated :float = 10.0
 ## 冰西瓜溅射伤害与减速组件。
 @onready var spatter_component: SpatterComponentWinterMelon = $SpatterComponent
 

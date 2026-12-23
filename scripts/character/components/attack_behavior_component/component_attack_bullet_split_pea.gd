@@ -2,8 +2,8 @@ extends AttackComponentBulletBase
 class_name AttackComponentBulletSplitPea
 
 
-## 攻击间隔后触发执行攻击
-func _on_bullet_attack_cd_timer_timeout() -> void:
+## 公共攻击计时器重新抽取间隔后触发具体攻击动作。
+func _trigger_attack() -> void:
 	# 在这里调用实际攻击逻辑
 	animation_tree.set("parameters/OneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	animation_tree.set("parameters/OneShot 2/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)

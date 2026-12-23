@@ -6,8 +6,8 @@ class_name AttackComponentBulletPultBase
 var last_target_enemy_global_pos :Vector2
 var last_target_enemy:Character000Base
 ## 每次攻击时,先更新最前面敌人
-## 攻击间隔后触发执行攻击
-func _on_bullet_attack_cd_timer_timeout() -> void:
+## 公共攻击计时器重新抽取间隔后触发具体攻击动作。
+func _trigger_attack() -> void:
 	last_target_enemy = detect_component.update_first_enemy()
 	#print(last_target_enemy)
 	if is_instance_valid(last_target_enemy):

@@ -6,10 +6,12 @@ class_name Plant007Chomper
 
 ## 咀嚼时间计时器
 @onready var chew_timer: SpeedTimer = $ChewTimer
-## 啃咬伤害
+## 可吞食目标的基础吞食伤害。
 @export var eat_attack:int = 1800
-## 吞咽后的咀嚼秒数；咬中僵王时作为同等时长的攻击恢复间隔。
-@export var eat_CD :float = 5
+## 不可吞食目标（巨人及僵王）每次普通啃咬伤害，命中不进入咀嚼。
+@export var bite_attack:int = 40
+## 吞食后的咀嚼秒数；不含咬合与吞咽动画时间。
+@export var eat_CD :float = 40
 
 @export_group("动画状态")
 ## 是否啃咬
@@ -60,13 +62,14 @@ func bite_end():
 			is_bite = true
 #endregion
 
-## 咬合关键帧重新选取有效目标；僵王只扣血，不吞掉或直接删除，命中后沿用咀嚼冷却。
+## 咬合关键帧重新选取有效目标；巨人和僵王不可吞食，只接受普通啃咬伤害。
 func _eat_zombie():
 	SoundManager.play_character_SFX(&"BigChomp")
 	# 当前关键帧仍处于攻击范围和受击窗口内的目标。
 	var enemy: Character000Base = detect_component.update_first_enemy()
-	if enemy is ZB000Base:
-		enemy.be_attacked_bullet(eat_attack, BulletRegistry.AttackMode.Penetration, false, false)
+	if enemy is Zombie024Gargantuar or enemy is ZB000Base:
+		enemy.be_attacked_bullet(bite_attack, BulletRegistry.AttackMode.Real, true, false)
+		return
 	elif enemy is Zombie000Base:
 		enemy.be_chomper_eat(eat_attack)
 	else:

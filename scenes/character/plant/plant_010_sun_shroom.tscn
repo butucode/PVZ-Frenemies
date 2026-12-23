@@ -98,7 +98,7 @@ node_connections = [&"output", 0, &"TimeScale", &"TimeScale", 0, &"StateMachine"
 
 [node name="Plant010SunShroom" node_paths=PackedStringArray("node_no_change_direction") instance=ExtResource("1_dqhtu")]
 script = ExtResource("2_qum68")
-time_grow = 100.0
+time_grow = 120.0
 mini_sun_value = 15
 norm_sun_value = 25
 is_grow = false

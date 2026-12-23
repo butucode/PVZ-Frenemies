@@ -158,6 +158,7 @@ parameters/TimeScale/scale = 0.5
 
 [node name="CreateCoinComponent" type="Node2D" parent="." index="10" node_paths=PackedStringArray("marker_2d_create_coin")]
 script = ExtResource("17_43sbo")
+drop_coin_silver_glod_diamond_rate = [0.75, 0.25, 0.0]
 marker_2d_create_coin = NodePath("../Body/Marker2DCreateCoin")
 
 [node name="CreateCoinTimer" type="Timer" parent="CreateCoinComponent" index="0"]

@@ -311,7 +311,7 @@ deterministic = false
 tree_root = SubResource("AnimationNodeBlendTree_xkcom")
 advance_expression_base_node = NodePath("..")
 anim_player = NodePath("../AnimationPlayer")
-parameters/StateMachine/Bite/TimeScale/scale = 1.5
+parameters/StateMachine/Bite/TimeScale/scale = 2.1
 parameters/TimeScale/scale = 1.0
 
 [node name="DetectComponent" type="Node2D" parent="." index="10"]

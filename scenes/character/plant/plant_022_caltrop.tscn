@@ -155,7 +155,7 @@ deterministic = false
 tree_root = SubResource("AnimationNodeBlendTree_f6by2")
 advance_expression_base_node = NodePath("..")
 anim_player = NodePath("../AnimationPlayer")
-parameters/StateMachine/BlendTree/TimeScale/scale = 0.7
+parameters/StateMachine/BlendTree/TimeScale/scale = 0.742574257
 parameters/TimeScale/scale = 1.0
 
 [node name="DetectComponent" type="Node2D" parent="." index="10"]

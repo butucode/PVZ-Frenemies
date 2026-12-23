@@ -3,8 +3,10 @@ class_name BombComponentIce
 
 @onready var bomb_effect: BombEffectBase = $BombEffect
 
-@export var time_ice:float = 3
-@export var time_decelerate: float = 5
+## 未减速普通僵尸的最大冻结时长（游戏秒）；实际按目标状态抽取。
+@export var time_ice:float = 6
+## 达到最大冻结时长时的剩余减速秒数；实际与冻结合计20秒。
+@export var time_decelerate: float = 14
 
 ## 爆炸特效
 func _start_bomb_fx():

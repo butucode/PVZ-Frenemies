@@ -1282,7 +1282,7 @@ tracks/105/path = NodePath(".")
 tracks/105/interp = 1
 tracks/105/loop_wrap = true
 tracks/105/keys = {
-"times": PackedFloat32Array(1.5),
+"times": PackedFloat32Array(1.49),
 "transitions": PackedFloat32Array(1),
 "values": [{
 "args": [],

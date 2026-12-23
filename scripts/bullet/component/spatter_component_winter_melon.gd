@@ -2,7 +2,7 @@ extends SpatterComponent
 class_name SpatterComponentWinterMelon
 
 ## 冰西瓜传入的减速持续时间，单位为秒。
-var time_be_decelerated :float = 3.0
+var time_be_decelerated :float = 10.0
 
 
 ## [param enemy] 有效溅射目标；[param damage_per_enemy] 分摊伤害。致死后不追加减速或冰色。

@@ -92,7 +92,8 @@ node_connections = [&"output", 0, &"TimeScale", &"TimeScale", 0, &"StateMachine"
 
 [node name="Plant048CobCannon" unique_id=1729572683 instance=ExtResource("1_rtguv")]
 script = ExtResource("2_jw2jr")
-charge_cd = 35.0
+charge_cd = 34.75
+first_charge_cd = 6.25
 is_bullet = true
 is_attack = false
 is_charge = false

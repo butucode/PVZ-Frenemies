@@ -6,8 +6,8 @@ class_name MagnetComponent
 @onready var attack_cd_timer: SpeedTimer = $AttackCdTimer
 @onready var area_2d: Area2D = $Area2D
 
-## 攻击cd(笑话铁器时间)
-@export var attack_cd:float = 30
+## 吸附铁器后恢复至可再次吸附的基础游戏秒数。
+@export var attack_cd:float = 15
 
 ## 当前持有铁器
 var curr_iron : Node2D

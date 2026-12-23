@@ -62,6 +62,9 @@ animation = &"PotatoMine_light"
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_evxum"]
 animation = &"PotatoMine_rise"
+use_custom_timeline = true
+timeline_length = 1.0
+stretch_time_scale = true
 
 [sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_6wxu7"]
 advance_mode = 2
@@ -130,7 +133,7 @@ anim_offset_max = 1.0
 
 [node name="Plant005PotatoMine" node_paths=PackedStringArray("node_no_change_direction", "node2d_detect_in_slope") instance=ExtResource("1_8djfp")]
 script = ExtResource("2_0r7iw")
-prepare_time = 10.0
+prepare_time = 15.0
 is_prepare_end = false
 plant_type = 5
 node_no_change_direction = [null, null, null]

@@ -23,6 +23,10 @@ _data = {
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_r7ija"]
 animation = &"SpikeRock_attack"
+use_custom_timeline = true
+timeline_length = 1.01
+stretch_time_scale = true
+loop_mode = 1
 
 [sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_dcpc6"]
 animation = &"SpikeRock_idle"

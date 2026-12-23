@@ -6,7 +6,7 @@ class_name Plant005PotatoMine
 @onready var prepare_timer: SpeedTimer = $PrepareTimer
 
 ## 准备时间
-@export var prepare_time := 10.0
+@export var prepare_time := 15.0
 
 @export_group("动画状态")
 @export var is_prepare_end := false

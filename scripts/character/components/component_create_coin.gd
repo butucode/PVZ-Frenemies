@@ -38,7 +38,7 @@ func change_production_interval():
 
 ## 掉落金银钻
 func drop_coin():
-	Global.create_coin()
+	# 掉落管理器是唯一实际产币入口；无需调用不存在的全局方法。
 	EventBus.push_event("create_coin", [
 			drop_coin_silver_glod_diamond_rate, marker_2d_create_coin.global_position
 		])
