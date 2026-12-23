@@ -5,6 +5,8 @@ extends Control
 const NATIVE := preload("res://scenes/card_slot/card_slot_norm.tscn")
 ## 卡片在单机卡槽中的宽度及高度。
 const CARD_SIZE := Vector2(50, 70)
+## 候选板三块红框的纵向间距，单位为画布像素。
+const ROW_STEP := 146
 ## 组框下方的波号字体。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 ## 单机出战栏和资源数字。
@@ -73,7 +75,7 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool) -> void:
 		cover.add_child(avatar)
 		for group: int in range(rules.config.waves.size()): # 波号和细红框在两种界面保持一致。
 			_frame(group)
-	set_amount(rules.config.starting_sun if plants else rules.config.waves[0].quota)
+	set_amount(rules.config.starting_sun if plants else (0 if choosing else rules.config.waves[0].quota))
 
 
 ## 禁止 [param node] 及其子控件自行消耗指针事件，统一由联机操作层按真实卡槽判定。
@@ -112,7 +114,31 @@ func _frame(group: int) -> void:
 	titles.append(label)
 
 
-## [param amount] 为本人的阳光或当前累计可投放名额。
+## 在候选板画出 [param group] 的横向分区，标题与上方对应，左上方留出卡面间距。
+func frame_candidates(group: int) -> void:
+	var frame := Panel.new() # 分区框不拦截候选卡点击。
+	var style := StyleBoxFlat.new() # 保留原版木板纹理。
+	style.draw_center = false
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(6)
+	style.border_color = Color("#d33922")
+	frame.add_theme_stylebox_override("panel", style)
+	frame.position = Vector2(9, 14 + group * ROW_STEP)
+	frame.size = Vector2(447, ROW_STEP - 7)
+	var label := Label.new() # 小标题独立于卡片，不随选择变暗。
+	label.text = titles[group].text
+	label.position = Vector2(7, 4)
+	label.add_theme_font_override("font", FONT)
+	label.add_theme_font_size_override("font_size", 16)
+	label.add_theme_color_override("font_color", Color("#ffdf91"))
+	label.add_theme_color_override("font_outline_color", Color("#4d2010"))
+	label.add_theme_constant_override("outline_size", 4)
+	frame.add_child(label)
+	ignore_input(frame)
+	chooser.add_child(frame)
+
+
+## [param amount] 为本人的阳光、选卡时已选种数或战斗时累计可投放名额。
 func set_amount(amount: int) -> void:
 	tray.get_node("SunLabelControl/CurrSunValue").text = str(amount)
 
@@ -133,7 +159,7 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 	card.short_cut.hide()
 	card.cost.visible = plants
 	if not plants:
-		# 覆盖普通卡面自带的阳光符号，僵尸方只显示实际次数或首次解锁波次。
+		# 覆盖普通卡面自带的阳光符号，僵尸方只显示数量或解锁提示。
 		var strip := ColorRect.new() # 复用原费用区，避免误认为僵尸消耗阳光。
 		strip.position = Vector2(3, 53)
 		strip.size = Vector2(44, 15)
@@ -155,15 +181,11 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 	return card
 
 
-## 把 [param reference] 放到 [param index] 格，[param choosing] 为真时播放从 [param origin] 飞入的动画。
-func place(index: int, reference: ResourceCardReference, choosing: bool, origin := Vector2.ZERO) -> void:
-	var card := make_card(reference, choosing) # 复用原版角色图与费用。
-	var target := slot(index).position - position # 卡槽相对本节点的位置。
+## 把 [param reference] 的战斗卡固定在 [param index] 格，选卡移动由选卡面板管理。
+func place(index: int, reference: ResourceCardReference) -> void:
+	var card := make_card(reference, false) # 复用原版角色图与费用。
 	cards[index] = card
-	card.position = target
-	if choosing:
-		card.position = origin - position
-		card.create_tween().tween_property(card, "position", target, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	card.position = slot(index).position - position
 
 
 ## 根据 [param state] 的权威资源、[param rules] 的累计次数和 [param selected] 选中位刷新卡片。

@@ -25,6 +25,10 @@ var _pool := PackedInt32Array()
 var _candidates: Array[Card] = []
 ## 卡槽和候选共用原版场景。
 var _bank := BANK.new()
+## 每种角色复用同一个移动副本，候选底卡始终留在原位。
+var _moving: Dictionary[int, Card] = {}
+## 正在飞行的卡片及其位移动画，快速撤销时从当前位置改道。
+var _flights: Dictionary[int, Tween] = {}
 ## 提交后等待房主，拒绝时重新开放选角。
 var _locked := false
 ## 当前错误、提示或锁定状态。
@@ -50,18 +54,13 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 		var card := _bank.make_card(ref, true) # 候选始终原位，选中后变暗。
 		card.position = _area(index).position - _bank.position
 		if not plants:
-			var group := rules.config.group_for(_pool[index]) # 选卡时标注首次解锁组。
-			card.get_node("Stock").text = ["第一波", "第二波", "第三波"][group]
+			var group := rules.config.group_for(_pool[index]) # 兵种首次可用的波次。
+			var wave := rules.config.waves[group] # 候选与上栏都显示首次解锁时的数量。
+			card.get_node("Stock").text = "×%d" % wave.get_rule(_pool[index]).capacity(wave.quota)
 		_candidates.append(card)
 	if not plants:
-		for group: int in range(pages.size()): # 候选板左侧与上方组名对应。
-			var heading := Label.new() # 使用游戏中文字体。
-			heading.text = ["第一波", "第二波", "第三波"][group]
-			heading.add_theme_font_override("font", FONT)
-			heading.add_theme_font_size_override("font_size", 20)
-			heading.add_theme_color_override("font_color", Color("#ffdd80"))
-			heading.position = Vector2(46, 80 + group * 113)
-			_bank.chooser.add_child(heading)
+		for group: int in range(pages.size()): # 分区标题放在候选行上方。
+			_bank.frame_candidates(group)
 	# 按钮使用原生按下效果，点击候选由面板处理。
 	_bank.chooser.mouse_filter = MOUSE_FILTER_IGNORE
 	_bank.chooser.get_node("CancalCardButton").position = Vector2(20, 467)
@@ -75,7 +74,7 @@ func _area(index: int) -> Rect2:
 		return Rect2(147 + index % 8 * 55, 132 + floori(index / 8.0) * 71, 50, 70)
 	var group := _rules.config.group_for(_pool[index]) # 同组从左到右排列。
 	var first := _pool.find(_rules.pool(false, group)[0]) # 本行第一种兵。
-	return Rect2(270 + (index - first) * 63, 146 + group * 113, 50, 70)
+	return Rect2(147 + (index - first) * 55, 132 + group * BANK.ROW_STEP, 50, 70)
 
 
 ## 使用 [param reason] 显示主机或本地校验结果；空字符串表示成功锁定。
@@ -127,28 +126,60 @@ func _toggle(id: int) -> void:
 	_refresh()
 
 
-## 保留未动的卡片，只补充发生变化的槽位。
+## 沿用单机的 0.2 秒移卡方式。[param id] 未选时返回候选区，否则移向 [param slot_index] 对应的格子。
+func _move_card(id: int, slot_index: int) -> void:
+	var source := _pool.find(id) # 原候选位置不随上栏顺序变化。
+	var candidate := _candidates[source] # 下方保留的底卡。
+	var home := candidate.position # 相对卡槽节点的坐标。
+	if not _moving.has(id):
+		var copy := _bank.make_card(candidate.card_reference, true) # 本轮选卡只创建一次。
+		copy.position = home
+		if not plants:
+			copy.get_node("Stock").text = candidate.get_node("Stock").text
+		_moving[id] = copy
+	var card := _moving[id] # 在原位置继续移动，避免重新从候选区飞入。
+	if _flights.has(id):
+		_flights[id].kill()
+	var selected := slot_index >= 0 # 负数表示撤回。
+	var target := _bank.slot(slot_index).position - _bank.position if selected else home # 目标局部位置。
+	candidate.modulate = Color("#777777")
+	card.show()
+	card.move_to_front()
+	var tween := card.create_tween() # 只驱动这一张卡。
+	_flights[id] = tween
+	tween.tween_property(card, "position", target, 0.2)
+	tween.tween_callback(func() -> void:
+		_flights.erase(id)
+		if not selected:
+			card.hide()
+			candidate.modulate = Color.WHITE
+	)
+
+
+## 只移动归属格发生变化的角色，撤销时同组后续卡片依次左移。
 func _refresh() -> void:
 	_message = ""
-	for index: int in range(_bank.cards.size()): # 全部物理卡位，包括末尾空格。
-		var group := _bank.groups[index] # 零基解锁组。
-		var offset := index - _bank.groups.find(group) # 组内物理位置。
-		var id: int = pages[group][offset] if offset < pages[group].size() else -1 # 空位不创建卡。
-		var old := _bank.cards[index] # 即将替换的本地副本。
-		if old != null:
-			if old.card_reference.content_id == id:
-				continue
-			old.queue_free()
+	var total := 0 # 已选择的不同僵尸种类数，与战斗名额分开。
+	for group: int in range(pages.size()): # 每组从本组首格开始补位。
+		var start := _bank.groups.find(group) # 分组固定起点。
+		var chosen: PackedInt32Array = pages[group] # 组内按选择先后排序。
+		total += chosen.size()
+		for offset: int in range(_bank.groups.count(group)): # 未使用的位置保持空白。
+			var index := start + offset # 全栏的物理格子。
+			var old := _bank.cards[index] # 之前占据该格的角色。
+			var id := chosen[offset] if offset < chosen.size() else -1 # 新角色或空位。
+			if old != null:
+				var previous := old.card_reference.content_id # 仍留在组内的角色由新位置负责移动。
+				if previous == id:
+					continue
+				if not chosen.has(previous):
+					_move_card(previous, -1)
 			_bank.cards[index] = null
-		if id >= 0:
-			var source := _pool.find(id) # 飞入动画起点。
-			_bank.place(index, _candidates[source].card_reference, true, _area(source).position)
-			if not plants:
-				var rule := _rules.config.waves[group].get_rule(id) # 卡槽中标注首次开放时的上限。
-				_bank.cards[index].get_node("Stock").text = "×%d" % rule.capacity(_rules.config.waves[group].quota)
-	for card: Card in _candidates: # 已入槽的候选保留在原位置。
-		var id := card.card_reference.content_id # 本地角色编号。
-		card.modulate = Color("#777777") if pages[0 if plants else _rules.config.group_for(id)].has(id) else Color.WHITE
+			if id >= 0:
+				_move_card(id, index)
+				_bank.cards[index] = _moving[id]
+	if not plants:
+		_bank.set_amount(total)
 	queue_redraw()
 
 

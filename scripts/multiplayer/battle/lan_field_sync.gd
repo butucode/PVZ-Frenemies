@@ -2,7 +2,7 @@
 extends RefCounted
 class_name LanFieldSync
 
-## 每个实体的固定字段顺序。坐标以世界像素为单位，生命值包含护具，状态位按种类解释。
+## 每个实体的固定字段顺序。坐标以 1/100 世界像素为单位，生命值包含护具，状态位按种类解释。
 enum Slot {
 	ID, ## 本局唯一正整数，不传递引擎对象编号。
 	KIND, ## 视觉实例种类。
@@ -15,11 +15,14 @@ enum Slot {
 	ARMOR, ## 头盔等一类护具耐久。
 	ACTION, ## 角色动作位或小推车启动标记。
 	SHIELD, ## 报纸、铁栅门等二类护具耐久。
+	RATE, ## 僵尸实际动画倍率的千分值。
+	STRIDE, ## 行走动画当前毫秒数，负数表示不做步态校正。
+	SHADOW_Y, ## 影子相对角色的纵向偏移，单位同坐标。
 	SIZE, ## 每条记录占用的整数个数。
 }
 
 ## 各种类只允许使用本地预先确定的视觉资源。
-enum Kind { Plant, Zombie, Pea, Sunlight, Mower, PlacedLadder }
+enum Kind { Plant, Zombie, Pea, Sunlight, Mower, PlacedLadder, Impact }
 
 ## 同一角色同时出现的动作标记；特殊动作按角色类型解释。
 enum Motion {
@@ -27,14 +30,17 @@ enum Motion {
 	Skill = 2, ## 跳跃、投掷、搭梯、咀嚼或土豆雷就绪。
 	Changed = 4, ## 梯子失去、小鬼离身、倭瓜朝右或报纸掉落。
 	Slow = 8, ## 当前处于寒冰减速状态。
+	WalkAlt = 16, ## 普通僵尸家族的第二套随机步态。
+	HiddenShadow = 32, ## 腾空等演出中临时隐藏影子。
+	Bitten = 64, ## 植物被咬的单次闪白，区别于持续掉血。
 }
 
-## 基础豌豆的视觉纹理，客机无需创建能触发碰撞的子弹。
-const PEA_TEXTURE := preload("res://assets/image/projectile/ProjectilePea.png")
-## 寒冰射手的弹丸贴图。
-const ICE_PEA := preload("res://assets/image/projectile/ProjectileSnowPea.png")
-## 火炬树桩升级普通豌豆后的弹丸贴图。
-const FIRE_PEA := preload("res://assets/reanim/FirePea.png")
+## 小数位保留到百分之一像素，慢速行走时避免整像素阶梯。
+const PRECISION := 100.0
+## 只从单机注册表取这三种豌豆的图形节点，禁止在客机运行子弹逻辑。
+const PEAS := [BulletRegistry.BulletType.Bullet001Pea, BulletRegistry.BulletType.Bullet002PeaSnow, BulletRegistry.BulletType.Bullet006PeaFire]
+## 命中特效会从子弹脱离，房主在脱离前标记来源，避免把弹丸飞出屏幕当作命中。
+const EFFECT_KEY := &"lan_impact_type"
 ## 已搭好的梯子，客机只画静态纹理，不启用爬梯碰撞。
 const LADDER_TEXTURE := preload("res://assets/reanim/Zombie_ladder_5.png")
 ## 小推车在客机只显示车身和动画。
@@ -69,6 +75,14 @@ var _visual_libraries: Dictionary[AnimationLibrary, AnimationLibrary] = {}
 ## [param field] 为本机当前场地，双方使用相同的世界坐标系。
 func _init(field: LanFrontField) -> void:
 	_field = field
+	if field.authoritative:
+		field.bullets.child_entered_tree.connect(_mark_effect)
+
+
+## 记录 [param bullet] 所携特效的来源编号。只有命中后独立挂到场地的特效会进入快照。
+func _mark_effect(bullet: Node) -> void:
+	if bullet is Bullet000NormBase and bullet.bullet_type in PEAS:
+		bullet.get_node("BulletEffect").set_meta(EFFECT_KEY, bullet.bullet_type)
 
 
 ## 返回 [param entity] 在本局中的稳定编号，只在首次采集时分配。
@@ -102,7 +116,7 @@ func capture() -> PackedInt32Array:
 			var plant: Plant000Base = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]
 			if is_instance_valid(plant) and not plant.is_death and not plant.is_queued_for_deletion():
 				_append(data, plant, Kind.Plant, plant.plant_type, plant.lane,
-						plant.hp_component.curr_hp, plant.hp_component.max_hp, 0, _plant_motion(plant))
+						plant.hp_component.curr_hp, plant.hp_component.max_hp, 0, _plant_motion(plant) | _bite_flash(plant))
 	# 僵尸只从战斗管理器的存活列表采集，伤害和死亡以该列表为准。
 	for zombie: Zombie000Base in _field.zombie_manager.all_zombies_1d:
 		if not is_instance_valid(zombie) or zombie.is_death or zombie.is_queued_for_deletion():
@@ -115,6 +129,8 @@ func capture() -> PackedInt32Array:
 	for bullet: Node in _field.bullets.get_children():
 		if bullet is Bullet000Base and bullet.body.is_visible_in_tree() and not bullet.is_queued_for_deletion():
 			_append(data, bullet, Kind.Pea, bullet.bullet_type, -1)
+		elif bullet is BulletEffect000Base and bullet.has_meta(EFFECT_KEY) and not bullet.is_queued_for_deletion():
+			_append(data, bullet, Kind.Impact, bullet.get_meta(EFFECT_KEY), -1)
 	_suns.clear()
 	# 天降与植物生产的阳光共用同一套拾取编号。
 	for item: Node in _field.suns.get_children():
@@ -126,6 +142,12 @@ func capture() -> PackedInt32Array:
 		if is_instance_valid(mower) and not mower.is_queued_for_deletion() and not mower.is_destroyed:
 			_append(data, mower, Kind.Mower, 0, mower.lane, 0, 0, 0, int(mower.is_moving))
 	return data
+
+
+## [param plant] 的单机受击动画与啃咬声音同时触发，持续扣血本身不应反复闪白。
+static func _bite_flash(plant: Plant000Base) -> int:
+	var effect := plant.body.hit_tween # 未受击时没有补间。
+	return Motion.Bitten if effect != null and effect.is_running() else 0
 
 
 ## 提取 [param plant] 的可见动作。只查询动画与组件，不再次触发技能。
@@ -149,6 +171,10 @@ func _plant_motion(plant: Plant000Base) -> int:
 func _zombie_motion(zombie: Zombie000Base) -> int:
 	# 公共状态不会覆盖兵种技能。
 	var flags := int(zombie.is_attack) * Motion.Attack
+	if zombie is Zombie001Norm and zombie.walk_status == 2:
+		flags |= Motion.WalkAlt
+	if not zombie.shadow.visible:
+		flags |= Motion.HiddenShadow
 	if zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.IceDecelerateSpeed, 1.0) < 1.0:
 		flags |= Motion.Slow
 	if zombie is Zombie004PoleVaulter and zombie.is_jumping:
@@ -168,13 +194,71 @@ func _zombie_motion(zombie: Zombie000Base) -> int:
 ## 非角色可省略 [param hp]、[param max_hp]、[param armor]、[param action] 和 [param shield]。
 func _append(data: PackedInt32Array, entity: Node2D, kind: Kind, type_id: int, lane: int,
 		hp: int = 0, max_hp: int = 0, armor: int = 0, action: int = 0, shield: int = 0) -> void:
-	data.append_array(PackedInt32Array([_id(entity), kind, type_id, roundi(entity.global_position.x),
-			roundi(entity.global_position.y), lane, hp, max_hp, armor, action, shield]))
+	var rate := 0 # 非僵尸无需同步动画树速度。
+	var stride := -1 # 只有循环行走状态需要脚步对齐。
+	var shadow_y := 0 # 梯子上的身体和地面影子高度不同。
+	if entity is Zombie000Base:
+		var tree: AnimationTree = entity.get_node("AnimationTree") # 主机动画已合成随机速度、入场和减速效果。
+		rate = roundi(float(tree.get("parameters/TimeScale/scale")) * 1000.0)
+		shadow_y = roundi(entity.shadow.position.y * PRECISION)
+		var playback := _walk_cycle(tree) # 非行走动作仍按各自状态切换。
+		if playback != null:
+			stride = roundi(playback.get_current_play_position() * 1000.0)
+	data.append_array(PackedInt32Array([_id(entity), kind, type_id, roundi(entity.global_position.x * PRECISION),
+			roundi(entity.global_position.y * PRECISION), lane, hp, max_hp, armor, action, shield, rate, stride, shadow_y]))
+
+
+## 从 [param tree] 读取当前走路循环。普通僵尸的两种步态位于嵌套状态机，技能和攻击返回空。
+static func _walk_cycle(tree: AnimationTree) -> AnimationNodeStateMachinePlayback:
+	var state := tree.get("parameters/StateMachine/playback") as AnimationNodeStateMachinePlayback # 当前兵种的主状态机。
+	if state == null:
+		return null
+	if state.get_current_node() == &"Walk":
+		state = tree.get("parameters/StateMachine/Walk/playback") as AnimationNodeStateMachinePlayback
+	if state == null or (state.get_current_node() != &"run" and not String(state.get_current_node()).to_lower().contains("walk")):
+		return null
+	return state
+
+
+## 读取 [param tree] 中 [param playback] 当前行走状态的内部倍率。梯子行走和撑杆助跑另有一层变速。
+static func _walk_multiplier(tree: AnimationTree, playback: AnimationNodeStateMachinePlayback) -> float:
+	var node := playback.get_current_node() # 普通行走直接播放动画，没有内部倍率。
+	if node in [&"BlendTree_ladderwalk", &"run"]:
+		return float(tree.get("parameters/StateMachine/%s/TimeScale/scale" % node))
+	return 1.0
+
+
+## 以 [param data] 内 [param offset] 对应的房主步态和播放倍率校正 [param zombie]，不在客机启用移动组件。
+func _match_stride(zombie: Zombie000Base, data: PackedInt32Array, offset: int) -> void:
+	var flags := data[offset + Slot.ACTION] # 选择与主机相同的随机步态和影子状态。
+	if zombie is Zombie001Norm:
+		zombie.walk_status = 2 if flags & Motion.WalkAlt else 1
+	zombie.shadow.visible = not (flags & Motion.HiddenShadow)
+	zombie.shadow.position.y = data[offset + Slot.SHADOW_Y] / PRECISION
+	var tree: AnimationTree = zombie.get_node("AnimationTree") # 与原版动画走速共用同一参数。
+	var rate := data[offset + Slot.RATE] / 1000.0 # 基准速度，零表示冻结。
+	var stride := data[offset + Slot.STRIDE] # 房主当前循环毫秒位置。
+	var playback := _walk_cycle(tree) # 切换状态时不跨动画比较时间。
+	if rate > 0.0 and stride >= 0 and playback != null:
+		var length := playback.get_current_length() # 走路循环长度，单位为秒。
+		var inner := _walk_multiplier(tree, playback) # 子树的时间轴以实际动画秒数计量。
+		if length > 0.0 and is_finite(length) and inner > 0.0:
+			# 身体坐标插值落后一个快照间隔，脚步也对齐同一渲染时刻；跨循环取最短方向。
+			var drift := stride / 1000.0 - _interval * rate * inner - playback.get_current_play_position()
+			var error := wrapf(drift, -length * 0.5, length * 0.5) # 循环边界两侧相邻的脚步只差很短时间。
+			if absf(error) > rate * inner * 0.16:
+				# 集中入场或网络停顿超过约两个快照周期时，直接对齐循环，避免连续几秒滑步。
+				tree.set("parameters/TimeScale/scale", rate)
+				tree.advance(fposmod(error, length) / (rate * inner))
+			else:
+				# 正常帧之间只小幅变速，不跳过中间姿势。
+				rate += clampf(error * 5.0 / inner, -rate * 0.25, rate * 0.25)
+	tree.set("parameters/TimeScale/scale", rate)
 
 
 ## 从 [param data] 读取起始位置为 [param offset] 的实体世界坐标。
 static func point(data: PackedInt32Array, offset: int) -> Vector2:
-	return Vector2(data[offset + Slot.X], data[offset + Slot.Y])
+	return Vector2(data[offset + Slot.X], data[offset + Slot.Y]) / PRECISION
 
 
 ## 客机根据完整快照 [param data] 增删和校正展示对象；[param final_frame] 为真时立即对齐暂停或终局位置。[param stamp] 为主机模拟秒数。
@@ -255,17 +339,10 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 			ladder.scale = Vector2(0.85, 0.85)
 			ladder.offset = Vector2(16, -12) / 0.85
 			view = ladder
-		Kind.Pea:
-			# 只绘制弹丸，命中由主机的真实碰撞体决定。
-			var sprite := Sprite2D.new()
-			match type_id:
-				BulletRegistry.BulletType.Bullet002PeaSnow:
-					sprite.texture = ICE_PEA
-				BulletRegistry.BulletType.Bullet006PeaFire:
-					sprite.texture = FIRE_PEA
-				_:
-					sprite.texture = PEA_TEXTURE
-			view = sprite
+		Kind.Pea, Kind.Impact:
+			if type_id not in PEAS:
+				return null
+			view = _pea_visual(type_id, kind == Kind.Impact)
 		_:
 			return null
 	if view is Character000Base:
@@ -290,7 +367,31 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 		view.z_index += 10
 	elif kind == Kind.Pea:
 		view.z_index = 4000
+		if type_id == BulletRegistry.BulletType.Bullet006PeaFire:
+			view.get_node("Body/AnimLib").play(&"ALL_ANIMS")
+	elif kind == Kind.Impact:
+		view.z_index = 4000
+		# 激活后特效从原载体脱离，随当前位置锚点或自身动画结束释放。
+		var carrier := view.get_child(0) # 去掉碰撞和脚本的临时载体。
+		carrier.get_node("BulletEffect").activate_bullet_effect()
+		carrier.queue_free()
 	return view
+
+
+## 从 [param type_id] 对应的单机弹丸取飞行图形或 [param impact] 命中特效。
+## 在入树前去掉攻击、移动和检测节点，保留原动画、影子及一次性粒子。
+static func _pea_visual(type_id: int, impact: bool) -> Node2D:
+	var scene: PackedScene = Global.bullet_registry.BulletTypeMap[type_id] # 调用方已限制在豌豆白名单。
+	var source := scene.instantiate() as Node2D # 根节点只作图形容器。
+	source.set_script(null)
+	for child: Node in source.get_children(): # 两种表现分别只保留所需节点。
+		if child.name not in ([&"BulletEffect"] if impact else [&"Body", &"BulletShadow"]):
+			child.free()
+	if not impact:
+		return source
+	var anchor := Node2D.new() # 与原版子弹容器一样，承接脱离后独立播放的特效。
+	anchor.add_child(source)
+	return anchor
 
 
 ## 为客机 [param view] 替换动画库。方法轨道可生成豌豆、投出小鬼或引爆植物，
@@ -334,8 +435,18 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	var active := (flags & Motion.Attack) != 0 # 攻击或已启动的小推车。
 	var skill := (flags & Motion.Skill) != 0 # 兵种或植物专属动作。
 	var changed := (flags & Motion.Changed) != 0 # 携带物变化或攻击方向。
+	if view is Plant000Base:
+		var bitten := (flags & Motion.Bitten) != 0 # 同一次啃咬只播放一次。
+		if bitten and not view.get_meta(&"lan_bitten", false):
+			view.body.body_light()
+		view.set_meta(&"lan_bitten", bitten)
 	if view is Zombie000Base:
+		var total := data[offset + Slot.HP] # 包含护具，只在真实扣血时播放单机闪白。
+		if total < int(view.get_meta(&"lan_hp", total)):
+			view.body.body_light()
+		view.set_meta(&"lan_hp", total)
 		view.is_attack = active
+		_match_stride(view, data, offset)
 		# 维护头盔和身体受损外观，伤害只由主机快照决定。
 		var armor := data[offset + Slot.ARMOR]
 		var shield := data[offset + Slot.SHIELD] # 二类护具与头盔分开更新。

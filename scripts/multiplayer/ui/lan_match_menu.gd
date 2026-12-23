@@ -54,6 +54,7 @@ func setup(field: LanFrontField) -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	var ui := field.get_node("CanvasLayerUI/All_UI") # 仅使用本局原生节点。
+	theme = ui.theme # 恢复原父节点提供的字体、按钮与滑轨主题。
 	opener = ui.get_node("MainGameMenuButton")
 	dialog = ui.get_node("MainGameMenuOptionDialog")
 	opener.reparent(self, false)
@@ -83,8 +84,10 @@ func setup(field: LanFrontField) -> void:
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.mouse_filter = MOUSE_FILTER_IGNORE
-		label.add_theme_font_override("font", preload("res://assets/fonts/方正少儿_GBK.ttf"))
-		label.add_theme_font_size_override("font_size", 27 if label == title else 19)
+		label.theme_type_variation = &"Label2"
+		label.add_theme_color_override("font_outline_color", Color("#221e32"))
+		label.add_theme_constant_override("outline_size", 5)
+		label.add_theme_font_size_override("font_size", 29 if label == title else 20)
 		label.add_theme_color_override("font_color", Color("#ffdd80") if label == title else Color.WHITE)
 		label.position = Vector2(80, 120 if label == title else 184)
 		label.size = Vector2(252, 62 if label == title else 98)
@@ -178,6 +181,21 @@ func nudge(line: String) -> void:
 func result(won: bool, reason: String) -> void:
 	_show_page(Page.Result)
 	title.text = "你赢了！" if won else "你输了"
+	title.position = Vector2(68, 119)
+	title.size = Vector2(276, 86)
+	title.add_theme_font_size_override("font_size", 52)
+	title.add_theme_constant_override("outline_size", 9)
+	title.add_theme_color_override("font_color", Color("#ffe463") if won else Color("#ff8275"))
+	title.add_theme_color_override("font_outline_color", Color("#5b360e") if won else Color("#570d21"))
+	detail.position.y = 201
+	if won:
+		for side: int in [-1, 1]: # 复用奖杯演出的星光，点缀胜利标题两侧。
+			var star := Sprite2D.new() # 仅在结算后创建，随本局窗口销毁。
+			star.texture = preload("res://assets/image/ui/ui_trophy/AwardRays_star.png")
+			star.modulate = Color("#ffe885")
+			star.scale = Vector2(0.58, 0.58)
+			star.position = Vector2(206 + side * 118, 160)
+			dialog.add_child(star)
 	detail.text = reason
 	votes(false, false)
 

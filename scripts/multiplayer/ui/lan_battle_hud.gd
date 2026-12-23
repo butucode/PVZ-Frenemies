@@ -99,7 +99,7 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	bank.setup(rules, plants, false)
 	for index: int in range(_cards.size()): # 原位保留未解锁和未选择的格子。
 		if _cards[index] != null:
-			bank.place(index, _cards[index], false)
+			bank.place(index, _cards[index])
 	shovel = field.get_node("CanvasLayerCardSlot/CardSlotRoot/CardSlotContainer/ShovelContainer/UIShovel")
 	shovel.reparent(self, false)
 	shovel.position = SHOVEL.position
@@ -125,6 +125,27 @@ func _request_menu(action: int) -> void:
 		command.emit(action, 0, Vector2i.ZERO, _state.wave)
 
 
+## 房主确认后，在植物方从世界位置 [param point] 向阳光槽播放 [param value] 面值的拾取动画。
+## 仅创建视觉副本，不触发单机的加阳光事件，槽内数值始终来自快照。
+func fly_sun(point: Vector2, value: int) -> void:
+	if not _plants or _finished():
+		return
+	var sun := SceneRegistry.SUN.instantiate() as Sun # 复用单机旋转和缩放。
+	sun.allow_auto_collect = false
+	sun.collected = true
+	sun.init_sun(value, get_viewport().get_canvas_transform() * point)
+	sun.get_node("Button").disabled = true
+	BANK.ignore_input(sun)
+	sun.z_index = 2
+	add_child(sun)
+	SoundManager.play_other_SFX("points")
+	var marker: Marker2D = bank.tray.get_node("SunLabelControl/Marker2DSunTarget") # 单机卡槽上的终点。
+	var flight := sun.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP) # 暂停期间保持当前位置。
+	flight.tween_property(sun, "global_position", marker.global_position, 0.3).set_ease(Tween.EASE_OUT)
+	flight.tween_property(sun, "modulate:a", 0.0, 0.5)
+	flight.tween_callback(sun.queue_free)
+
+
 ## 用主机确认的 [param state] 和 [param entities] 刷新画面，不自行计算剩余资源。
 func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 	if _state.is_empty() or _state.phase != state.phase or _state.wave != state.wave:
@@ -134,8 +155,6 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 			tell("稍作休整，下一波即将开始")
 		if not _plants and state.phase != LanDefenseRules.Phase.Deploying:
 			_selected = -1
-	if not _state.is_empty() and state.sun > _state.sun and _plants:
-		SoundManager.play_other_SFX("points")
 	_state = state
 	_entities = entities
 	if _finished():

@@ -1,6 +1,9 @@
 extends Node
 class_name SoundManagerClass
 
+## 对象池通过去重并开始播放 [param stream] 后发出，监听者可复用已选取的随机音效。
+signal sfx_played(stream: AudioStream)
+
 enum Bus {MASTER, BGM, SFX}
 
 @onready var bgm_play: AudioStreamPlayer = $BGMPlay
@@ -288,6 +291,7 @@ func play_sfx_with_pool(sfx_resource: AudioStream) -> AudioStreamPlayer:
 	## 配置播放器
 	player.stream = sfx_resource
 	player.play()
+	sfx_played.emit(sfx_resource)
 	return player
 
 #TODO: 好像没什么用,后续会删掉

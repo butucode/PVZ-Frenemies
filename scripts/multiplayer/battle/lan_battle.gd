@@ -4,6 +4,14 @@ class_name LanBattle
 
 ## 单机菜单的联机操作适配。
 const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
+## 经典攻防按三次解锁递进，复用单机曲库的白天、小游戏和头目战。
+const MUSIC := [ConstLevelData.GameBGM.FrontDay, ConstLevelData.GameBGM.MiniGame, ConstLevelData.GameBGM.Boss]
+## 已切换的零基波号，休整、暂停和同波的快照不重新播放。
+var _music_wave := -1
+## 两端从本地角色和命中音效表生成相同的列表，网络只传索引。
+var _sounds: Array[AudioStream] = []
+## 仅房主积累自上一帧以来实际播放的战斗音效，下一次发布时成批发送。
+var _pending_sounds := PackedInt32Array()
 ## 单次暂停最多 30 秒，使用实际时钟，不受游戏倍速影响。
 const PAUSE_MS := 30000
 ## 当前暂停请求者的连接编号，0 表示未暂停。
@@ -159,7 +167,14 @@ func _enter_field() -> void:
 		_field.game_para.monster_mode = ConstLevelData.E_MonsterMode.Null
 		_field.game_para.is_zombie_can_home = false
 	add_child(_field)
-	SoundManager.play_bgm_if_changed(load(ConstLevelData.GameBGMMap[_field.game_para.game_BGM]) as AudioStream)
+	_play_wave(0)
+	for bank: Dictionary in [SoundManager.SFXCharacterMap, SoundManager.SFXBeAttackMap, SoundManager.SFXBulletMap]: # 不同步菜单和结算音效。
+		for entry: Variant in bank.values(): # 随机组展开为单个音频编号。
+			for clip: AudioStream in (entry if entry is Array else [entry]): # 只使用本地预载资源。
+				if clip != null and not _sounds.has(clip):
+					_sounds.append(clip)
+	if _room.is_host:
+		SoundManager.sfx_played.connect(_remember_sound)
 	_sync = LanFieldSync.new(_field)
 	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
 	_hud.command.connect(_send_command)
@@ -234,6 +249,8 @@ func _set_pause(player: int) -> void:
 
 ## 暂停时发生断线或切场景也必须恢复单机和大厅的正常处理。
 func _exit_tree() -> void:
+	if SoundManager.sfx_played.is_connected(_remember_sound):
+		SoundManager.sfx_played.disconnect(_remember_sound)
 	if _pause_id != 0:
 		_set_pause(0)
 
@@ -291,7 +308,13 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 	var reason := "未知的战斗操作"
 	match action:
 		LanBattleHUD.Action.Collect:
-			reason = _rules.collect(sender, _sync.find_sun(id))
+			var item := _sync.find_sun(id) # 收取成功后本帧结束才会释放，仍可读取位置和面值。
+			reason = _rules.collect(sender, item)
+			if reason.is_empty():
+				if sender == LanRoom.HOST_ID:
+					_hud.fly_sun(item.global_position, item.sun_value)
+				else:
+					_pickup.rpc_id(sender, _room.match_number, item.global_position, item.sun_value)
 		LanBattleHUD.Action.Shovel:
 			reason = _rules.shovel(sender, target)
 		LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy:
@@ -302,6 +325,39 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 		_hud.tell(reason)
 	else:
 		_rejected.rpc_id(sender, reason)
+
+
+## 切换 [param wave] 对应的单机曲目，后续扩充波次时沿用最终曲。
+func _play_wave(wave: int) -> void:
+	if _music_wave == wave:
+		return
+	_music_wave = wave
+	var song: ConstLevelData.GameBGM = MUSIC[clampi(wave, 0, MUSIC.size() - 1)] # 波次从零开始。
+	SoundManager.play_bgm_if_changed(load(ConstLevelData.GameBGMMap[song]) as AudioStream)
+
+
+## 只记录房主在战斗中的 [param stream]，命中、发射、啃食等均由单机组件实际触发。
+func _remember_sound(stream: AudioStream) -> void:
+	if _running and _pause_id == 0:
+		var index := _sounds.find(stream) # UI 点击等非角色音效不在表内。
+		if index >= 0:
+			_pending_sounds.append(index)
+
+
+## 按 [param number] 过滤旧局的声音，[param sounds] 只解析本地白名单中的音效编号。
+@rpc("authority", "call_remote", "reliable")
+func _hear(number: int, sounds: PackedInt32Array) -> void:
+	if number == _room.match_number and not _ended:
+		for index: int in sounds: # 无需在客机再次发起攻击或伤害判定。
+			if index >= 0 and index < _sounds.size():
+				SoundManager.play_sfx_with_pool(_sounds[index])
+
+
+## [param number] 局的植物方收到拾取确认，从 [param point] 播放 [param value] 面值的阳光飞行动画。
+@rpc("authority", "call_remote", "reliable")
+func _pickup(number: int, point: Vector2, value: int) -> void:
+	if number == _room.match_number and _running:
+		_hud.fly_sun(point, value)
 
 
 ## 只允许房主向暂停申请人转发选出的 [param line]，普通消息无法触发抖动。
@@ -334,6 +390,9 @@ func _publish(confirmed: bool) -> void:
 		if is_instance_valid(_field.intruder):
 			state.intruder = _field.intruder.get_meta(LanFieldSync.ID_KEY, 0)
 			state.intruder_type = _field.intruder.zombie_type
+	if not _pending_sounds.is_empty():
+		_hear.rpc_id(_room.guest_id, _room.match_number, _pending_sounds)
+		_pending_sounds.clear()
 	if confirmed:
 		_confirm.rpc_id(_room.guest_id, _frame, state, entities)
 	else:
@@ -410,6 +469,8 @@ func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 func _show(state: Dictionary, entities: PackedInt32Array) -> void:
 	if _frame == 1:
 		print("[LAN] 开始同步战场")
+	if state.phase == LanDefenseRules.Phase.Deploying:
+		_play_wave(state.wave)
 	_hud.refresh(state, entities)
 	if state.phase == LanDefenseRules.Phase.Finished:
 		print("[LAN] 对战结束，局号 ", _room.match_number, "，波次 ", state.wave + 1, "，获胜阵营 ", state.winner)
@@ -428,6 +489,7 @@ func _present_end(state: Dictionary) -> void:
 		_show_result()
 		return
 	if state.winner == BattleModeBase.Faction.Zombie:
+		SoundManager.bgm_play.stop()
 		_sync.enter_house(state.get("intruder", 0), state.get("intruder_type", 1))
 		_field.camera_2d.process_mode = Node.PROCESS_MODE_ALWAYS
 		await get_tree().create_timer(1.0).timeout
