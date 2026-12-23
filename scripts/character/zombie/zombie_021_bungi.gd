@@ -177,6 +177,8 @@ func bungi_plant_cell(target_cell: PlantCell) -> void:
 	if not is_instance_valid(target_cell) or target_cell.is_queued_for_deletion():
 		return
 	# 植物死亡回调可能释放表现节点或攻击自己，接收后必须重新验证。
+	var target := target_cell.get_bungi_target() # 偷取瞬间的植物，供联机客机展示。
+	var stolen_type := target.plant_type if is_instance_valid(target) else 0 # 取走前记录类型，避免访问已经释放的节点。
 	var plant_body_copy: Variant = target_cell.be_bungi()
 	if not is_instance_valid(plant_body_copy):
 		return
@@ -184,6 +186,8 @@ func bungi_plant_cell(target_cell: PlantCell) -> void:
 		plant_body_copy.queue_free()
 		return
 	plant_body_copy.reparent(bungi_container)
+	if Global.main_game.has_method(&"can_sled"):
+		set_meta(&"lan_stolen_type", stolen_type)
 
 
 ## 标记本次偷取已结束；空手和被弹开同样属于结束，信号绝不重复发送。

@@ -15,7 +15,9 @@ signal signal_not_is_sleep
 
 ## 植物本体_ready节点调用
 func judge_is_sleeping() -> void:
-	var curr_root = get_tree().current_scene
+	var curr_root = get_tree().current_scene # 联机草坪作为战斗控制器的子场景存在。
+	if not curr_root is MainGameManager and not curr_root is GardenManager and is_instance_valid(Global.main_game):
+		curr_root = Global.main_game
 	## 如果是主游戏根节点
 	if curr_root is MainGameManager:
 		if curr_root.game_para.is_day:

@@ -28,6 +28,10 @@ var tween: Tween = null
 
 ## 是否被获取
 var is_get:bool = false
+## 是否允许读取单机自动收集金币配置；联机掉落强制关闭。
+var allow_auto_collect: bool = true
+## 联机提供本局金币结算回调，避免将面值写入单机银行；单机默认为空。
+var local_credit: Callable
 
 func setup(coin_target_pos:Vector2):
 	coin_target_position = coin_target_pos
@@ -73,7 +77,7 @@ func launch(relative_target: Vector2):
 	tween = null
 	is_anim = true
 	## 如果开启自动收集金币
-	if Global.config_service.auto_collect_coin:
+	if allow_auto_collect and Global.config_service.auto_collect_coin:
 		button.pressed.emit()
 
 func _on_interrupt_triggered():
@@ -96,7 +100,7 @@ func _on_button_pressed() -> void:
 	var click_tween:Tween = create_tween()
 	click_tween.tween_property(self, "global_position", coin_target_position, 0.5)
 	await click_tween.finished
-	Global.global_game_state.coin_value += coin_value
+	_credit_value()
 	click_tween = create_tween()
 	click_tween.set_parallel()
 	click_tween.tween_property(self, "modulate:a", 0, 0.5)
@@ -104,6 +108,15 @@ func _on_button_pressed() -> void:
 
 	await click_tween.finished
 	queue_free()
+
+
+## 只在本局回调有效时计入临时金币；单机继续使用原有银行。
+func _credit_value() -> void:
+	if not local_credit.is_null():
+		if local_credit.is_valid():
+			local_credit.call(coin_value)
+		return # 对局已释放时不再结算，也绝不回落到单机银行。
+	Global.global_game_state.coin_value += coin_value
 
 
 ## 被吸金石吸引铁器
@@ -117,7 +130,7 @@ func be_attract_gold_magnet(target_global_pos:Vector2):
 	var be_attract_tween:Tween = create_tween()
 	be_attract_tween.tween_property(self, "global_position", target_global_pos, 0.5)
 	await be_attract_tween.finished
-	Global.global_game_state.coin_value += coin_value
+	_credit_value()
 	be_attract_tween = create_tween()
 	be_attract_tween.set_parallel()
 	be_attract_tween.tween_property(self, "modulate:a", 0, 0.5)

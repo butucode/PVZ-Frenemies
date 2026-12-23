@@ -92,7 +92,9 @@ func validate_deck(deck: Array) -> String:
 		if rule == null or selected.has(reference.content_id):
 			return "所选僵尸未在本波开放或已重复选择。"
 		selected[reference.content_id] = true
-		available += rule.capacity(quota)
+		# 冰道与有植物目标并不能保证始终存在，不把雪橇和蹦极计入必能用完的最低容量。
+		if reference.content_id not in [14, 21]:
+			available += rule.capacity(quota)
 	if available < quota:
-		return "所选兵种最多可投放 %d 只，少于本波的 %d 个名额。" % [available, quota]
+		return "可稳定投放的兵种最多 %d 只，少于本波的 %d 个名额。" % [available, quota]
 	return ""

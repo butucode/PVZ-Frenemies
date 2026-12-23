@@ -404,7 +404,13 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 				else:
 					_pickup.rpc_id(sender, _room.match_number, item.global_position, item.sun_value)
 		LanBattleHUD.Action.Shovel:
-			reason = _rules.shovel(sender, target)
+			reason = _rules.shovel(sender, target, id)
+		LanBattleHUD.Action.Cannon:
+			var columns := _field.plant_cell_manager.row_col.y # 真实草坪宽度，解码炮轮所在格。
+			if id >= 0 and id < _field.plant_cell_manager.row_col.x * columns:
+				reason = _rules.cannon(sender, Vector2i(floori(float(id) / columns), id % columns), target)
+		LanBattleHUD.Action.CollectCoin:
+			reason = _rules.collect_coin(sender, _sync.find_coin(id))
 		LanBattleHUD.Action.Plant, LanBattleHUD.Action.Deploy:
 			reason = _rules.play_card(sender, action == LanBattleHUD.Action.Plant, id, target, wave)
 	if reason.is_empty():

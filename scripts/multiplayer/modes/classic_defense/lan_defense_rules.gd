@@ -11,35 +11,14 @@ enum Phase {
 	Finished, ## 已锁定结果。
 }
 
-## 已接入前院基础战斗及客机镜像的植物，实际候选由房间配置限定。
-const PLANTS := [
-	CharacterRegistry.PlantType.P001PeaShooterSingle,
-	CharacterRegistry.PlantType.P002SunFlower,
-	CharacterRegistry.PlantType.P003CherryBomb,
-	CharacterRegistry.PlantType.P004WallNut,
-	CharacterRegistry.PlantType.P005PotatoMine,
-	CharacterRegistry.PlantType.P006SnowPea,
-	CharacterRegistry.PlantType.P007Chomper,
-	CharacterRegistry.PlantType.P008PeaShooterDouble,
-	CharacterRegistry.PlantType.P018Squash,
-	CharacterRegistry.PlantType.P019ThreePeater,
-	CharacterRegistry.PlantType.P021Jalapeno,
-	CharacterRegistry.PlantType.P022Caltrop,
-	CharacterRegistry.PlantType.P023TorchWood,
-	CharacterRegistry.PlantType.P024TallNut,
-]
-## 各波从这些已支持同步的兵种中开放配置指定的部分。
-const ZOMBIES := [
-	CharacterRegistry.ZombieType.Z001Norm,
-	CharacterRegistry.ZombieType.Z003Cone,
-	CharacterRegistry.ZombieType.Z004PoleVaulter,
-	CharacterRegistry.ZombieType.Z005Bucket,
-	CharacterRegistry.ZombieType.Z006Paper,
-	CharacterRegistry.ZombieType.Z007ScreenDoor,
-	CharacterRegistry.ZombieType.Z008Football,
-	CharacterRegistry.ZombieType.Z022Ladder,
-	CharacterRegistry.ZombieType.Z024Gargantuar,
-]
+## 允许从本地注册表解析的植物实体；普通候选另由房间资源限制，模仿者只作为场上实体。
+const PLANTS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+	25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+	999, 1001, 1002, 1003]
+## 允许从本地注册表解析的普通僵尸及雪橇分裂实体；后者不作为普通候选。
+const ZOMBIES := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 1001]
+## 模仿卡网络键为偏移加目标植物编号，与具体植物本身的冷却独立。
+const IMITATER_OFFSET := 10000
 
 ## 本局独立配置，规则运行期间不写回资源。
 var config: ClassicDefenseConfig
@@ -84,7 +63,38 @@ func _init(settings: ClassicDefenseConfig) -> void:
 	used.resize(config.waves.size())
 
 
-## 生成 [param plants] 阵营零基 [param wave_index] 的可选阵容，只列出已实现同步且在规则池内的角色。
+## 从 [param reference] 编码普通卡或模仿卡，只有真实目标编号及修饰，不传远端资源。
+static func card_key(reference: ResourceCardReference) -> int:
+	return reference.content_id + IMITATER_OFFSET if reference.is_imitater else reference.content_id
+
+
+## 返回 [param key] 对应的真实植物编号；模仿卡不以独立植物身份参与费用/种植条件查询。
+static func plant_id(key: int) -> int:
+	return key - IMITATER_OFFSET if is_imitater_key(key) else key
+
+
+## [param key] 是否为模仿修饰的网络键；具体目标仍须通过房间候选校验。
+static func is_imitater_key(key: int) -> bool:
+	return key >= IMITATER_OFFSET
+
+
+## 按 [param plants] 和经过校验的 [param key] 还原本地卡片资源引用。
+static func make_reference(plants: bool, key: int) -> ResourceCardReference:
+	return ResourceCardReference.create(ResourceCardReference.CardType.Plant, plant_id(key), is_imitater_key(key)) if plants \
+			else ResourceCardReference.create(ResourceCardReference.CardType.Zombie, key)
+
+
+## 按配置返回可以作为模仿目标的基础植物编号，紫卡及保龄球卡不模仿。
+func imitater_pool() -> PackedInt32Array:
+	var result := PackedInt32Array() # 模仿入口展示普通目标而非编码后的重复卡。
+	if config.allow_imitater:
+		for id: int in pool(true, 0): # 仍受房间植物池限制。
+			if id in range(1, 41) or id == 49:
+				result.append(id)
+	return result
+
+
+## 生成 [param plants] 阵营零基 [param wave_index] 的展示候选，地图不适用僵尸也可见但不可提交。
 func pool(plants: bool, wave_index: int) -> PackedInt32Array:
 	# 模板顺序固定，个别配置可缩小候选池。
 	var result := PackedInt32Array()
@@ -113,13 +123,16 @@ func decode(plants: bool, choices: Array) -> Array[Array]:
 		# 复制卡牌身份，不能使用未启用的角色。
 		var cards: Array[ResourceCardReference] = []
 		var allowed := pool(plants, page) # 对应候选池。
-		if not choices[page] is PackedInt32Array or choices[page].size() > allowed.size():
+		if not choices[page] is PackedInt32Array or choices[page].size() > allowed.size() + int(plants and config.allow_imitater):
 			return []
 		# 角色编号只由已确认阵营解释。
 		for id: int in choices[page]:
-			if not allowed.has(id):
+			if plants and is_imitater_key(id):
+				if not imitater_pool().has(plant_id(id)):
+					return []
+			elif not allowed.has(id) or (not plants and not config.zombie_selectable(id)):
 				return []
-			cards.append(ResourceCardReference.create(ResourceCardReference.CardType.Plant if plants else ResourceCardReference.CardType.Zombie, id))
+			cards.append(make_reference(plants, id))
 		result.append(cards)
 	return result
 
@@ -143,7 +156,7 @@ func roster(plants: bool) -> Array:
 	for group: int in range(1 if plants else config.waves.size()): # 对局接口的页号从 1 开始。
 		var ids := PackedInt32Array() # 空组保留页号。
 		for card: ResourceCardReference in _mode.get_deck(faction, group + 1): # 只传卡片身份。
-			ids.append(card.content_id)
+			ids.append(card_key(card))
 		pages.append(ids)
 	return pages
 
@@ -278,7 +291,7 @@ func _finish(faction: BattleModeBase.Faction) -> void:
 
 
 ## 处理已确认发送者 [param player_id] 的操作。[param is_plant] 为真时按植物卡解释 [param id]，
-## 否则按兵种解释；[param target] 只传零基行列，僵尸忽略列。拒绝迟到的 [param requested_wave]。
+## 否则按兵种解释；[param target] 传零基行列，普通僵尸忽略列，蹦极需指定格。拒绝迟到的 [param requested_wave]。
 ## 成功返回空字符串，失败时不会扣费或启动冷却。
 func play_card(player_id: int, is_plant: bool, id: int, target: Vector2i, requested_wave: int) -> String:
 	if phase == Phase.Finished or wave != requested_wave:
@@ -291,51 +304,70 @@ func play_card(player_id: int, is_plant: bool, id: int, target: Vector2i, reques
 	if group < 0 or group > wave:
 		return "该兵种尚未解锁"
 	for card: ResourceCardReference in _mode.get_deck(faction, group + 1): # 仍需实际携带。
-		if card.content_id == id:
+		if card_key(card) == id:
 			if is_plant:
-				return _plant(id as CharacterRegistry.PlantType, target)
-			return _deploy(id as CharacterRegistry.ZombieType, target.x)
+				return _plant(id, target)
+			return _deploy(id as CharacterRegistry.ZombieType, target.x, target.y)
 	return "当前卡组中没有该角色"
 
 
 ## 校验 [param id] 的费用和冷却后尝试种植到 [param target]，成功扣除阳光，失败返回原因。
-func _plant(id: CharacterRegistry.PlantType, target: Vector2i) -> String:
-	# 基础卡沿用角色注册表的单机参数。
-	var info: Dictionary = CharacterRegistry.PlantInfo[id]
-	var cost: int = info[CharacterRegistry.PlantInfoAttribute.SunCost] # 本次种植所需阳光。
+func _plant(id: int, target: Vector2i) -> String:
+	var type_id := plant_id(id) # 普通卡与模仿卡使用同一目标种类的基础数值。
+	var cost := plant_cost(id) # 紫卡费用包含场上同种存活植株数量。
 	if plant_cd.get(id, 0.0) > 0.0:
 		return "植物正在冷却"
 	if sun < cost:
 		return "阳光不足"
-	if not _field.plant_at(id, target):
+	if not _field.plant_at(type_id, target, is_imitater_key(id)):
 		return "这里不能种植"
 	sun -= cost
-	plant_cd[id] = float(info[CharacterRegistry.PlantInfoAttribute.CoolTime])
+	plant_cd[id] = config.plant_base_cooldown(type_id)
 	return ""
+
+
+## 返回卡牌键 [param id] 当前阳光费用，紫卡每株已经存在的同种植物增加 50 阳光。
+func plant_cost(id: int) -> int:
+	var type_id := plant_id(id) # 模仿者费用取目标植物而非空白模仿入口。
+	var info: Dictionary = CharacterRegistry.PlantInfo[type_id]
+	var condition: ResourcePlantCondition = info[CharacterRegistry.PlantInfoAttribute.PlantConditionResource]
+	var existing: int = _field.plant_cell_manager.curr_plant_num.get(type_id, 0) if condition.is_purple_card and _field != null else 0 # 玉米炮在管理器中只记一株。
+	return config.plant_base_cost(type_id) + 50 * existing
 
 
 ## 只允许防守方 [param player_id] 铲除 [param target] 处的普通植物，不返还阳光或重置冷却。
 ## 成功返回空字符串，重复、空格或越权操作返回原因。
-func shovel(player_id: int, target: Vector2i) -> String:
+func shovel(player_id: int, target: Vector2i, layer: int = CharacterRegistry.PlacePlantInCell.Norm) -> String:
 	if phase == Phase.Finished or _mode.get_faction(player_id) != BattleModeBase.Faction.Plant:
 		return "当前不能使用铲子"
 	if not _field.valid_cell(target):
 		return "请选择草坪内的格子"
-	# 从主机当前格子读取植株，避免使用已经离场的对象。
-	var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y]
-	if not is_instance_valid(cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]):
+	var plant := _field.plant_for_preview(target, layer) # 房主从指定格层独立校验目标，不能按客机状态猜测。
+	if plant == null:
 		return "这里没有植物"
-	# 复用单机铲除入口，取消亡语。
-	var plant: Plant000Base = cell.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]
-	if plant.is_death or plant.is_queued_for_deletion():
-		return "植物已经消失"
+	# 复用单机铲除入口，取消亡语；双格玉米炮的任意轮都引用同一株。
 	SoundManager.play_other_SFX("plant2")
 	plant.be_shovel_kill()
 	return ""
 
 
-## 按本波规则向 [param lane] 投放 [param id]，只有生成成功才消耗一次总名额和兵种次数。
-func _deploy(id: CharacterRegistry.ZombieType, lane: int) -> String:
+## [param player_id] 仅允许植物方控制炮击，[param source] 是玉米炮格子，[param target] 是受击格子。
+func cannon(player_id: int, source: Vector2i, target: Vector2i) -> String:
+	if phase == Phase.Finished or _mode.get_faction(player_id) != BattleModeBase.Faction.Plant:
+		return "当前不能使用玉米加农炮"
+	return "" if _field.fire_cannon(source, target) else "玉米炮未装填完成或目标无效"
+
+
+## [param player_id] 只允许植物方收取房主已确认仍有效的 [param coin]。
+func collect_coin(player_id: int, coin: Coin) -> String:
+	if phase == Phase.Finished or _mode.get_faction(player_id) != BattleModeBase.Faction.Plant or not is_instance_valid(coin) or coin.is_get:
+		return "金币不可收取"
+	coin._on_button_pressed()
+	return ""
+
+
+## 按本波规则向 [param lane] 投放 [param id]，[param column] 供格目标兵种使用；只有生成成功才扣除名额和次数。
+func _deploy(id: CharacterRegistry.ZombieType, lane: int, column: int = -1) -> String:
 	if phase != Phase.Deploying or quota <= 0:
 		return "当前不能投放"
 	# 规则和计数均由房主保存，客户端只发送投放意图。
@@ -345,8 +377,10 @@ func _deploy(id: CharacterRegistry.ZombieType, lane: int) -> String:
 		return "该兵种当前名额已用完"
 	if zombie_cd.get(id, 0.0) > 0.0:
 		return "僵尸正在冷却"
-	if not _field.deploy(id, lane):
-		return "该行无法投放"
+	if not config.zombie_selectable(id):
+		return "该兵种不适用当前地图"
+	if not _field.deploy(id, lane, column):
+		return "该位置无法投放"
 	quota -= 1
 	used[wave] += 1
 	deployed[id] = count + 1
@@ -371,7 +405,15 @@ func collect(player_id: int, item: Sun) -> String:
 
 ## 返回资源和阶段快照。复制计数表，避免后续主机帧修改已提交给显示层的内容。
 func snapshot() -> Dictionary:
+	var costs: Dictionary[int, int] = {} # 同一房主给双方提供真实卡费，避免客机估算紫卡数量。
+	for id: int in plant_cd:
+		costs[id] = plant_cost(id)
+	for refs: Array in _decks.get(true, []):
+		for reference: ResourceCardReference in refs:
+			var key := card_key(reference) # 尚未种下的卡也有基础费用。
+			costs[key] = plant_cost(key)
 	return {
+		"plant_costs": costs, "coins": _field.match_coins,
 		"phase": phase, "wave": wave, "seconds": seconds, "wave_elapsed": wave_elapsed, "quota": quota, "sun": sun,
 		"plants": plant_cd.duplicate(), "zombies": zombie_cd.duplicate(), "deployed": deployed.duplicate(),
 		"used": used.duplicate(), "surrendered": surrendered, "alive": _field.zombie_manager.curr_zombie_num,

@@ -152,7 +152,8 @@ func plant_be_flattened():
 ## 模仿者创建植物
 func imitater_create_plant(plant_type:CharacterRegistry.PlantType, is_plant_start_effect:=true):
 	await get_tree().process_frame
-	var plant = create_plant(plant_type, false, is_plant_start_effect, true)
+	var play_sound: bool = not Global.main_game.has_method(&"fire_cannon") # 联机变身仍使用特效，但不泄漏对方种植音。
+	var plant = create_plant(plant_type, false, is_plant_start_effect, true, false, play_sound)
 	return plant
 ## 新植物种植
 ##[is_imitater:bool] 植物是否为模仿者
@@ -238,6 +239,13 @@ func coffee_bean_awake_up():
 		plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm].coffee_bean_awake_up()
 	else:
 		print("没有睡眠植物")
+
+## 返回实际草坪数组中紧邻本格右侧的格子；场景子节点编号与数组列号相反。
+func right_neighbor() -> PlantCell:
+	var row: Array = Global.main_game.plant_cell_manager.all_plant_cells[row_col.x] # 同一行从左向右排列。
+	var index: int = row.find(self) # 本格在真实数组中的列号。
+	return row[index + 1] if index >= 0 and index + 1 < row.size() else null
+
 
 ## 获取种植新植物时植物虚影的位置
 func get_new_plant_static_shadow_global_position(place_plant_in_cell:CharacterRegistry.PlacePlantInCell):

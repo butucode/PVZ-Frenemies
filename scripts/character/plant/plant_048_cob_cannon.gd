@@ -42,7 +42,9 @@ func ready_norm():
 	cob_cannon_bright_dark()
 
 	## 玉米加农炮种植时删除前轮的植物格子的玉米投手,同时更新前轮的植物格子的数据
-	plant_cell_next = Global.main_game.plant_cell_manager.all_plant_cells[row_col.x][row_col.y+1]
+	plant_cell_next = plant_cell.right_neighbor()
+	if not is_instance_valid(plant_cell_next):
+		return
 	if is_instance_valid(plant_cell_next.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm]):
 		plant_cell_next.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm].character_death_disappear()
 	plant_cell_next.plant_in_cell[CharacterRegistry.PlacePlantInCell.Norm] = self
@@ -73,7 +75,10 @@ func ready_norm():
 	charge_ready_timer.set_speed_scale(speed_product)
 	_begin_charge_wait(first_charge_cd)
 
-	area_2d_mouse.visible = true
+	# 联机瞄准统一经过房主命令，不启用单机直接输入。
+	area_2d_mouse.visible = not Global.main_game.has_method(&"fire_cannon")
+	if Global.main_game.has_method(&"fire_cannon"):
+		area_2d_mouse.input_pickable = false
 	print("创建加农炮")
 	print("加农炮位置:", row_col)
 
@@ -155,6 +160,6 @@ func _on_area_2d_mouse_exited() -> void:
 @warning_ignore("unused_parameter")
 func _on_area_2d_input_event(viewport: Node, event: InputEvent, shape_idx: int) -> void:
 	## 有子弹时左键点击,准备发射
-	if is_bullet and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+	if not Global.main_game.has_method(&"fire_cannon") and is_bullet and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		cob_cannon_target.activate_it()
 #endregion

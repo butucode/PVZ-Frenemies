@@ -23,7 +23,8 @@ func ready_norm():
 ## 初始化展示角色
 func ready_show():
 	super()
-	_init_show_jackon()
+	if not has_meta(&"lan_mirror"):
+		_init_show_jackon() # 联机镜像直接由房主动作用无方法轨道播放。
 
 ## 舞王展示角色初始化，伴舞重写
 func _init_show_jackon():

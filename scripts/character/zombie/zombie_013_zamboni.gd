@@ -25,7 +25,7 @@ func ready_norm_signal_connect():
 func ready_norm():
 	super()
 	## 将冰道放置于游戏背景上
-	var main_game :MainGameManager = get_tree().current_scene
+	var main_game: MainGameManager = Global.main_game # 联机战场作为控制器子节点，仍使用当前战场上下文。
 	ice_road.reparent(main_game.background_manager.background)
 	ice_road.ice_road_init(lane)
 	zombie_last_x = global_position.x

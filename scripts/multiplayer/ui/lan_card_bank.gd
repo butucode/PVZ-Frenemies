@@ -21,6 +21,8 @@ var chooser: TextureRect
 var cards: Array[Card] = []
 ## 只有植物方保留阳光图标、数字与收取落点。
 var plants := false
+## 本局用于卡面基础费用、冷却的配置；不修改单机卡模板。
+var _match_config: ClassicDefenseConfig
 ## 固定槽位对应的解锁波次，植物全部为 0。
 var groups := PackedInt32Array()
 ## 分组文字在解锁后点亮。
@@ -31,6 +33,7 @@ var titles: Array[Label] = []
 ## [param showcase] 为双方共看的开场阵容，隐藏资源牌，仅展示角色和解锁分组。
 func setup(rules: LanDefenseRules, defense: bool, choosing: bool, showcase := false) -> void:
 	plants = defense
+	_match_config = rules.config
 	position = Vector2(133, 0)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	var source := NATIVE.instantiate() # 入树前取出美术节点，避免注册单机存档及阳光事件。
@@ -64,13 +67,17 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool, showcase := fa
 		source.remove_child(chooser)
 		chooser.set_script(null)
 		chooser.position = Vector2(0, 87)
-		# 保留普通候选底板、清空与开始按钮，无翻页、读档及模仿卡。
-		for child: Node in chooser.get_children():
-			if child.name not in [&"CancalCardButton", &"TextureButton", &"ReCardButton"]:
+		# 保留原版底板和基础按钮；启用模仿者时保留单机独立入口与选种弹层，实际逻辑由联机选卡接管。
+		var keep := [&"CancalCardButton", &"TextureButton", &"ReCardButton"] # 仅允许本局所需的控件入树。
+		if plants and rules.config.allow_imitater:
+			keep.append_array([&"ImitaterBG", &"AllImitaterCard"])
+		for child: Node in chooser.get_children(): # 未启用的单机功能不入树。
+			if child.name not in keep:
 				child.free()
 		chooser.get_node("ReCardButton/Label").text = "离开房间"
-		for button: BaseButton in chooser.get_children(): # 带独立标题的按钮按实际尺寸居中。
-			CAPTION.center(button)
+		for child: Node in chooser.get_children(): # 带独立标题的按钮按实际尺寸居中。
+			if child is BaseButton:
+				CAPTION.center(child)
 	source.free()
 	add_child(tray)
 	if choosing:
@@ -163,6 +170,9 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 	card.get_node("ProgressBar").hide()
 	card.short_cut.hide()
 	card.cost.visible = plants
+	if plants:
+		card.sun_cost = _match_config.plant_base_cost(reference.content_id)
+		card.cool_time = _match_config.plant_base_cooldown(reference.content_id)
 	if not plants:
 		# 覆盖普通卡面自带的阳光符号，僵尸方只显示数量或解锁提示。
 		var strip := ColorRect.new() # 复用原费用区，避免误认为僵尸消耗阳光。
@@ -184,6 +194,43 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 		card.add_child(count)
 	ignore_input(card)
 	return card
+
+
+## 在 [param card] 的原版不可用遮罩上显示候选警告；[param blocked] 为真时显示「不适用」。
+## 植物仅提示不推荐，选卡许可仍由联机面板及主机规则判定。
+func warn_candidate(card: Card, blocked: bool) -> void:
+	var mask: ProgressBar = card.get_node("ProgressBar") # 原版卡片冷却及不可用灰罩。
+	mask.max_value = 1.0
+	mask.value = 1.0
+	mask.show()
+	if blocked and card.has_node("Stock"):
+		var stock: Label = card.get_node("Stock") # 与战斗未解锁文字使用相同的数量栏和字号。
+		stock.text = "不适用"
+		stock.add_theme_font_size_override("font_size", 11)
+		return
+	if card.has_node("CandidateWarning"):
+		card.get_node("CandidateWarning").show()
+		return
+	var warning := Label.new() # 植物顶部的提示字，不覆盖原费用栏。
+	warning.name = "CandidateWarning"
+	warning.text = "不推荐"
+	warning.position = Vector2(0, 1)
+	warning.size = Vector2(CARD_SIZE.x, 17)
+	warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	warning.add_theme_font_override("font", FONT)
+	warning.add_theme_font_size_override("font_size", 11)
+	warning.add_theme_color_override("font_color", Color("#ffdf91"))
+	warning.add_theme_constant_override("outline_size", 3)
+	warning.add_theme_color_override("font_outline_color", Color("#4d2010"))
+	warning.mouse_filter = MOUSE_FILTER_IGNORE
+	card.add_child(warning)
+
+
+## 消除 [param card] 的植物用途提示；已选择状态仍由候选本身的变暗效果表达。
+func clear_candidate_warning(card: Card) -> void:
+	card.get_node("ProgressBar").hide()
+	if card.has_node("CandidateWarning"):
+		card.get_node("CandidateWarning").hide()
 
 
 ## 把 [param reference] 的战斗卡固定在 [param index] 格，选卡移动由选卡面板管理。
@@ -211,9 +258,11 @@ func refresh(state: Dictionary, rules: LanDefenseRules, selected: int) -> void:
 		var card := cards[index] # 本机的显示副本。
 		if card == null:
 			continue
-		var id := card.card_reference.content_id # 角色编号。
+		var id := LanDefenseRules.card_key(card.card_reference) # 普通卡、模仿卡独立缓存冷却。
 		var cd: float = (state.plants if plants else state.zombies).get(id, 0.0) # 剩余秒数。
 		var duration := card.cool_time # 原版植物冷却。
+		if plants:
+			card.sun_cost = int(state.get("plant_costs", {}).get(id, card.sun_cost)) # 紫卡费用由房主逐帧确定。
 		var disabled: bool = state.sun < card.sun_cost # 植物需费用足够。
 		if not plants:
 			var locked: bool = groups[index] > state.wave # 未解锁组不显示虚假的可用数字。

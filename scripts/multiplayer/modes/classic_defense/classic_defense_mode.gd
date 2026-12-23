@@ -43,7 +43,7 @@ func _validate_plant_deck(deck: Array) -> String:
 			return "不能重复选择相同的植物卡牌。"
 		selected[reference.get_selection_key()] = true
 		if reference.is_imitater:
-			if not _config.allow_imitater or has_imitater:
+			if not _config.allow_imitater or has_imitater or (reference.content_id not in range(1, 41) and reference.content_id != 49):
 				return "本局未开放模仿者或已有模仿卡。"
 			has_imitater = true
 	return ""

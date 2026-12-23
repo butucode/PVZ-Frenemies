@@ -45,6 +45,7 @@ func _on_jack_bomb_timer_timeout() -> void:
 
 ## 爆炸特效
 func _start_bomb_fx():
+	owner.set_meta(&"lan_jack_exploded", true) # 仅记录真实爆炸演出；开盒后被灰烬击杀不得误报爆炸。
 	bomb_effect.activate_bomb_effect()
 
 ## 炸死所有敌人

@@ -10,12 +10,16 @@ signal leave
 signal rematch
 
 ## 战斗操作类型，阵营权限由房主独立校验。
-enum Action { Plant, Deploy, Collect, Shovel }
+enum Action { Plant, Deploy, Collect, Shovel, Cannon, CollectCoin }
 
 ## 原版铲子容器边界，位于十格种子栏右侧。
 const SHOVEL := Rect2(730, 0, 76, 79)
 ## 铲子手持状态的特殊下标，不与任何卡槽共用。
 const TOOL := -2
+## 玉米炮瞄准使用独立状态，不占用植物卡槽。
+const CANNON := -3
+## 原版瞄准准星贴图，联机只显示图像，不调用单机输入脚本。
+const CANNON_TARGET := preload("res://assets/image/main_game_item/CobCannon_target.png")
 
 ## 沿用大厅字体，数字与中文使用相同的度量。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
@@ -57,7 +61,9 @@ var _spade: RealShovel
 var _highlight: Plant000Base
 ## 选卡时的落点虚影，切换卡牌及取消选择时回收。
 var _preview: Node2D
-## 已选卡槽下标，-1 代表空手，铲子使用 [constant TOOL]。
+## 本次瞄准的玉米炮所在格，发送给房主重新检查是否已装填。
+var _cannon_source := Vector2i(-1, -1)
+## 已选卡槽下标，-1 代表空手，铲子与炮击使用负数专用状态。
 var _selected := -1:
 	set(value):
 		if value == _selected:
@@ -233,12 +239,12 @@ func _select(index: int) -> void:
 			tell("请等进攻阶段开始后再投放")
 			return
 		# 预先提示不可用卡牌，主机仍然独立执行同一操作的完整校验。
-		var id := _cards[index].content_id
+		var id := LanDefenseRules.card_key(_cards[index])
 		var cd: float = (_state.plants if _plants else _state.zombies).get(id, 0.0) # 快照中的剩余秒数。
 		if not _keep_zombie_card() and cd > 0.0:
 			tell("冷却还剩 %d 秒" % ceili(cd))
 			return
-		if _plants and _state.sun < CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.SunCost]:
+		if _plants and _state.sun < _state.get("plant_costs", {}).get(id, CharacterRegistry.PlantInfo[_cards[index].content_id][CharacterRegistry.PlantInfoAttribute.SunCost]):
 			tell("阳光不足")
 			return
 		if not _plants and _remaining(id) <= 0:
@@ -312,31 +318,60 @@ func _click(point: Vector2) -> void:
 			_selected = -1 if _selected == TOOL else TOOL
 			queue_redraw()
 			return
-		# 从后向前选择最上层的阳光，同一编号只能在主机结算一次。
+		if _selected == CANNON:
+			var target := _field.hit_cell(point, false) # 调用方只能在真实草坪内瞄准。
+			if target.x >= 0:
+				var source_id := _cannon_source.x * _field.plant_cell_manager.row_col.y + _cannon_source.y # 编码炮的零基格子。
+				_selected = -1
+				command.emit(Action.Cannon, source_id, target, _state.wave)
+				queue_redraw()
+			return
+		# 从后向前选择最上层的阳光或金币，同一编号只能由房主结算一次。
 		for offset: int in range(_entities.size() - LanFieldSync.Slot.SIZE, -1, -LanFieldSync.Slot.SIZE):
-			if _entities[offset + LanFieldSync.Slot.KIND] != LanFieldSync.Kind.Sunlight:
-				continue
-			if _entity_position(offset).distance_to(point) <= 38.0:
+			var kind := _entities[offset + LanFieldSync.Slot.KIND] # 区分阳光与未拾取的本局金币。
+			if kind == LanFieldSync.Kind.Sunlight and _entity_position(offset).distance_to(point) <= 38.0:
 				command.emit(Action.Collect, _entities[offset + LanFieldSync.Slot.ID], Vector2i.ZERO, _state.wave)
+				return
+			if kind == LanFieldSync.Kind.Coin and _entities[offset + LanFieldSync.Slot.SHIELD] == 0 and _entity_position(offset).distance_to(point) <= 24.0:
+				command.emit(Action.CollectCoin, _entities[offset + LanFieldSync.Slot.ID], Vector2i.ZERO, _state.wave)
+				return
+		if _selected == -1:
+			var source := _field.hit_cell(point, false) # 点任一炮轮均会返回同一玉米炮。
+			var cannon := _field.plant_for_preview(source) as Plant048CobCannon
+			if cannon != null:
+				if cannon.is_bullet:
+					_cannon_source = source
+					_selected = CANNON
+					tell("请选择玉米炮轰炸目标")
+				else:
+					tell("玉米炮正在装填")
+				queue_redraw()
 				return
 	if _selected == -1 or point.y < 75:
 		return
 	# 植物需要具体格子，僵尸只取行。
-	var target := _field.hit_cell(point, not _plants)
+	var target := _field.hit_cell(point, _zombie_lane_only())
 	if target.x >= 0:
 		if _selected == TOOL:
-			if _field.plant_for_preview(target) == null:
+			var layer := _field.shovel_layer(target, point) # 该指针所在的层位，房主还会独立验证。
+			if layer < 0:
 				return
 			_selected = -1
-			command.emit(Action.Shovel, 0, target, _state.wave)
+			command.emit(Action.Shovel, layer, target, _state.wave)
 			queue_redraw()
 			return
 		if _plants and not _can_preview(target):
 			return
 		# 植物及前两波僵尸单次落地后收卡，末波由权威快照决定名额是否耗尽。
-		var id := _cards[_selected].content_id # 本次选择的角色。
+		var id := LanDefenseRules.card_key(_cards[_selected]) # 普通/模仿卡使用独立网络键。
 		if not _plants:
 			if not _zombie_can_input():
+				return
+			if id == CharacterRegistry.ZombieType.Z014Bobsled and not _field.can_sled(target.x):
+				tell("雪橇需要该行已经有冰道")
+				return
+			if id == CharacterRegistry.ZombieType.Z021Bungi and not _field.has_bungi_target(target):
+				tell("请选择要偷取的植物")
 				return
 			if _remaining(id) <= 0:
 				_selected = -1
@@ -399,12 +434,27 @@ func _set_highlight(plant: Plant000Base) -> void:
 
 ## 从当前快照的占位及单机地形判断 [param target] 是否显示落点，真实种植由主机复核。
 func _can_preview(target: Vector2i) -> bool:
-	if not _field.valid_cell(target) or _field.plant_for_preview(target) != null:
+	if _selected < 0 or not _field.valid_cell(target):
 		return false
-	var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y] # 目标格的地形条件。
-	var id := _cards[_selected].content_id # 已选择的植物。
-	var condition: ResourcePlantCondition = CharacterRegistry.PlantInfo[id][CharacterRegistry.PlantInfoAttribute.PlantConditionResource] # 单机种植条件。
-	return condition.judge_is_can_plant(cell, id)
+	var reference := _cards[_selected] # 模仿者目标、普通/紫卡及叠层均复用原版种植条件。
+	return _field.can_plant_at(reference.content_id, target, reference.is_imitater)
+
+
+## 普通僵尸按行投放；蹦极锁定草坪中的实际格子，植物与铲子仍选择格子。
+func _zombie_lane_only() -> bool:
+	return not _plants and (_selected < 0 or _cards[_selected].content_id != CharacterRegistry.ZombieType.Z021Bungi)
+
+
+## [param target] 是否满足僵尸专属的目标要求；房主再次复核实际冰道及植株。
+func _zombie_valid_target(target: Vector2i) -> bool:
+	if target.x < 0 or not _zombie_can_input() or _selected < 0:
+		return false
+	var id := _cards[_selected].content_id # 选中僵尸的注册编号。
+	if id == CharacterRegistry.ZombieType.Z014Bobsled:
+		return _field.can_sled(target.x)
+	if id == CharacterRegistry.ZombieType.Z021Bungi:
+		return _field.has_bungi_target(target)
+	return true
 
 
 ## 返回目前允许僵尸发送投放请求的阶段及连接状态；短暂停顿保留持卡，但隐藏虚影且不积压命令。
@@ -416,10 +466,10 @@ func _zombie_can_input() -> bool:
 ## 移动时只读取本地状态。植物对齐格子锚点，僵尸预览与正式投放共用同行的出生标记。
 func _position_preview() -> void:
 	var point := _pointer # HUD 画布坐标。
-	var target := _field.hit_cell(point, not _plants) # 越界时返回负下标。
+	var target := _field.hit_cell(point, _zombie_lane_only()) # 越界时返回负下标。
 	if _selected == TOOL:
 		_spade.position = point
-		_set_highlight(_field.plant_for_preview(target))
+		_set_highlight(_field.plant_for_preview(target, _field.shovel_layer(target, point)))
 		return
 	if not is_instance_valid(_preview):
 		return
@@ -430,13 +480,15 @@ func _position_preview() -> void:
 			var cooling := float(_state.zombies.get(_cards[_selected].content_id, 0.0)) > 0.0 # 冷却期仍持卡并灰显。
 			_held.modulate = Color(0.6, 0.6, 0.6, 0.85) if cooling else Color.WHITE
 			_preview.modulate = Color(0.6, 0.6, 0.6, 0.35) if cooling else Color(1, 1, 1, 0.5)
-	_preview.visible = _can_preview(target) if _plants else _zombie_can_input() and target.x >= 0
+	_preview.visible = _can_preview(target) if _plants else _zombie_valid_target(target)
 	if not _preview.visible:
 		return
 	if _plants:
-		var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y] # 单机虚影使用的落点。
-		_preview.position = get_viewport().get_canvas_transform() * cell.get_new_plant_static_shadow_global_position(CharacterRegistry.PlacePlantInCell.Norm)
+		_preview.position = get_viewport().get_canvas_transform() * _field.plant_preview_position(_cards[_selected].content_id, target)
 	else:
+		if not _zombie_lane_only():
+			_preview.position = Vector2(_field.screen_rect(target).get_center().x, _field.zombie_manager.all_zombie_rows[target.x].zombie_create_position.get_global_transform_with_canvas().origin.y)
+			return
 		var row := _field.zombie_manager.all_zombie_rows[target.x] # 预览和生成都从行右侧入场。
 		_preview.position = row.zombie_create_position.get_global_transform_with_canvas().origin
 
@@ -457,11 +509,12 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 func _draw_field() -> void:
 	if not _plants and _selected >= 0 and _zombie_can_input():
 		# 悬停时与投放共用同一行判定。
-		var target := _field.hit_cell(_pointer, not _plants)
-		if target.x >= 0:
-			# 进攻方禁止自行指定出生横坐标。
+		var target := _field.hit_cell(_pointer, _zombie_lane_only())
+		if _zombie_valid_target(target):
+			# 进攻方禁止自行指定普通僵尸的出生横坐标。
 			var area := _field.screen_rect(target)
-			area = area.merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
+			if _zombie_lane_only():
+				area = area.merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
 			draw_rect(area, Color(1, 1, 0.68, 0.23))
 			draw_rect(area, GOLD, false, 2)
 
@@ -476,6 +529,10 @@ func _draw() -> void:
 	if _state.is_empty() or _finished():
 		return
 	_draw_field()
+	if _plants and _selected == CANNON:
+		draw_texture(CANNON_TARGET, _pointer - CANNON_TARGET.get_size() * 0.5)
+	if _plants and int(_state.get("coins", 0)) > 0:
+		_label(Rect2(10, 560, 130, 28), "本局金币 %d" % _state.coins, 16, GOLD)
 	if not _plants and _selected >= 0 and _zombie_can_input():
 		var cd: float = _state.zombies.get(_cards[_selected].content_id, 0.0) # 当前持卡的实际剩余秒数。
 		if cd > 0.0:

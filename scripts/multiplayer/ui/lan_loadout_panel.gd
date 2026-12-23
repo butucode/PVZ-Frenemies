@@ -47,6 +47,16 @@ var _flights: Dictionary[int, Tween] = {}
 var _locked := false
 ## 当前错误、提示或锁定状态。
 var _message := ""
+## 模仿者原版独立入口和遮住普通候选的弹层，仅适用于启用模仿的植物卡池。
+var _imitater_entry: CardImitater
+## 复用原版模仿选种子面板的模态层，打开时拦截背后普通卡与按钮。
+var _imitater_modal: Control
+## 原版模仿目标卡，键为规则编码的模仿身份，普通植物和其模仿卡不会相互覆盖。
+var _imitater_cards: Dictionary[int, Card] = {}
+## 用现有战斗文字样式显示鼠标悬停的候选用途限制。
+var _hint_label: Label
+## 最新鼠标位置，单位为选卡面板逻辑像素；滚动后也据此刷新提示。
+var _hovered := Vector2(-1, -1)
 
 
 ## 使用 [param rules] 配置 [param is_plant] 对应阵营。新对局始终空槽，无单机存档读写。
@@ -65,8 +75,8 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	if not plants or _pool.size() > COLUMNS * PLANT_STATIC_ROWS:
 		_layout_candidates()
 	for index: int in range(_pool.size()): # 实例化可供选择的卡片。
-		# 本地引用只携带所属阵营与候选编号。
-		var ref := ResourceCardReference.create(ResourceCardReference.CardType.Plant if plants else ResourceCardReference.CardType.Zombie, _pool[index])
+		var key := _pool[index] # 本玩法的普通角色编号，不混入其他模式类别。
+		var ref := LanDefenseRules.make_reference(plants, key) # 从当前规则还原原版普通卡片引用。
 		var card := _bank.make_card(ref, true) # 候选始终原位，选中后变暗。
 		if _scroll == null:
 			# 小卡池保留原版父节点、坐标及点击方式。
@@ -74,11 +84,19 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 		else:
 			card.reparent(_board, false)
 			card.position = _candidate_position(index)
-		if not plants:
-			var group := rules.config.group_for(_pool[index]) # 兵种首次可用的波次。
+		if plants:
+			if not rules.config.plant_warning(key).is_empty():
+				_bank.warn_candidate(card, false)
+		elif not rules.config.zombie_selectable(key):
+			_bank.warn_candidate(card, true)
+		else:
+			var group := rules.config.group_for(key) # 兵种首次可用的波次。
 			var wave := rules.config.waves[group] # 候选与上栏都显示首次解锁时的数量。
-			card.get_node("Stock").text = "×%d" % wave.get_rule(_pool[index]).capacity(wave.quota)
+			card.get_node("Stock").text = "×%d" % wave.get_rule(key).capacity(wave.quota)
 		_candidates.append(card)
+	if plants and rules.config.allow_imitater:
+		_setup_imitater()
+	_setup_hint()
 	# 按钮使用原生按下效果，点击候选由面板处理。
 	_bank.chooser.mouse_filter = MOUSE_FILTER_IGNORE
 	_bank.chooser.get_node("CancalCardButton").position = Vector2(20, 467)
@@ -111,7 +129,7 @@ func _layout_candidates() -> void:
 	var top := 0.0 # 当前分区上边缘。
 	var first := 0 # 当前组首张在候选池中的下标。
 	for group: int in range(pages.size()): # 按首次解锁的兵种数量计算，和出战格数量无关。
-		var count := _rules.pool(false, group).size() # 本波可供选择的所有新兵种。
+		var count := _rules.pool(false, group).size() # 本波首次展示的普通僵尸数量。
 		var rows := ceili(float(count) / COLUMNS) # 空组仍显示波号。
 		var height := 36.0 + STEP.y * rows # 标题 31 像素，下边缘保留 5 像素。
 		_bank.frame_candidates(_board, group, Rect2(9, top, 446, height))
@@ -126,7 +144,7 @@ func _layout_candidates() -> void:
 func _candidate_position(index: int) -> Vector2:
 	if plants:
 		return Vector2(14, 31) + Vector2(index % COLUMNS, floori(float(index) / COLUMNS)) * STEP
-	var group := _rules.config.group_for(_pool[index]) # 首次解锁波次。
+	var group := _rules.config.group_for(_pool[index]) # 普通僵尸首次解锁的波次。
 	var offset := index - _first[group] # 组内序号。
 	return _starts[group] + Vector2(offset % COLUMNS, floori(float(offset) / COLUMNS)) * STEP
 
@@ -147,6 +165,172 @@ func _candidate_viewport() -> Rect2:
 	if bar.visible:
 		bounds.size = Vector2(maxf(0.0, bar.get_global_rect().position.x - bounds.position.x), bounds.size.y)
 	return get_global_transform().affine_inverse() * bounds
+
+
+## 挂载原版模仿者入口及选种弹层。模仿目标来自本局规则，不读取本机单机解锁存档。
+func _setup_imitater() -> void:
+	_imitater_entry = _bank.chooser.get_node("ImitaterBG/CardImitater")
+	_imitater_entry.signal_card_click.connect(_open_imitater)
+	var popup: Control = _bank.chooser.get_node("AllImitaterCard") # 单机已制作好的面板、标题、占位和翻页美术。
+	var panel: Panel = popup.get_node("Panel") # 保留原版选种窗口，不新增画风。
+	var grid: GridContainer = panel.get_node("AllCardPageImitater/GridContainerPlantImitater") # 原版每页 48 格布局。
+	var targets := _rules.imitater_pool() # 当前规则限定为普通可模仿植物，不生成特殊玩法或紫卡。
+	for index: int in range(targets.size()): # 模仿目标沿用单机八列顺序。
+		var reference := ResourceCardReference.create(ResourceCardReference.CardType.Plant, targets[index], true) # 同一植物的独立模仿身份。
+		var key := LanDefenseRules.card_key(reference) # 网络传输的编码键。
+		var card := _bank.make_card(reference, true) # 自带原版灰色模仿背景及静态材质。
+		card.reparent(grid.get_child(index), false)
+		card.position = Vector2.ZERO
+		if not _rules.config.plant_warning(targets[index]).is_empty():
+			_bank.warn_candidate(card, false)
+		_imitater_cards[key] = card
+	# 当前目标最多 41 张，原版 48 格单页完整容纳，不保留无效翻页按钮。
+	panel.get_node("ImitaterLastPageButton").hide()
+	panel.get_node("ImitaterNextPageButton").hide()
+	BANK.ignore_input(popup)
+	_imitater_modal = Control.new()
+	_imitater_modal.mouse_filter = MOUSE_FILTER_STOP
+	_imitater_modal.focus_mode = FOCUS_ALL
+	_imitater_modal.z_index = 100
+	add_child(_imitater_modal)
+	_imitater_modal.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	popup.reparent(_imitater_modal, true)
+	popup.show()
+	_imitater_modal.gui_input.connect(_imitater_input)
+	_imitater_modal.hide()
+
+
+## [param _entry] 是原版入口发出的卡片引用。最多一张模仿卡，满槽时不给弹层无效操作。
+func _open_imitater(_entry: Card) -> void:
+	if _locked or _imitater_entry.is_be_choosed_imitater:
+		return
+	if pages[0].size() >= _rules.config.plant_slots:
+		respond("卡槽已满，请先取消一张")
+		return
+	_imitater_modal.show()
+	_imitater_modal.grab_focus()
+	_hovered = Vector2(-1, -1)
+	_update_hint()
+
+
+## 关闭模仿选种窗口，普通候选和按钮恢复可操作。
+func _close_imitater() -> void:
+	_imitater_modal.release_focus()
+	_imitater_modal.hide()
+	_hovered = Vector2(-1, -1)
+	_update_hint()
+
+
+## [param event] 在原版模仿面板范围内选择具体目标；点击空白处关闭，不穿透普通选卡。
+func _imitater_input(event: InputEvent) -> void:
+	if not event is InputEventMouse:
+		return
+	var point: Vector2 = get_global_transform().affine_inverse() * (_imitater_modal.get_global_transform() * (event as InputEventMouse).position) # 转换到选卡面板坐标。
+	_hovered = point
+	_update_hint()
+	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	for key: int in _imitater_cards: # 只由被点击的确切目标创建模仿引用。
+		if _source_area(key).has_point(point):
+			_toggle(key)
+			_close_imitater()
+			return
+	var panel_rect: Rect2 = get_global_transform().affine_inverse() * _imitater_modal.get_node("AllImitaterCard/Panel").get_global_rect() # 原版窗口边界。
+	if not panel_rect.has_point(point):
+		_close_imitater()
+
+
+## 查询 [param key] 的当前候选位置；模仿窗口关闭后，模仿卡返回原版独立入口。
+func _source_area(key: int) -> Rect2:
+	if plants and LanDefenseRules.is_imitater_key(key):
+		var source: Card = _imitater_cards[key] if _imitater_modal.visible else _imitater_entry # 弹层隐去时不向隐藏的目标格飞回。
+		return get_global_transform().affine_inverse() * source.get_global_rect()
+	return _area(_pool.find(key))
+
+
+## 模仿卡占用的是一个独立槽位；取消模仿卡立即解锁原版入口。
+func _update_imitater_entry() -> void:
+	if not is_instance_valid(_imitater_entry):
+		return
+	for key: int in pages[0]: # 任何一个已选模仿身份即锁住入口。
+		if LanDefenseRules.is_imitater_key(key):
+			_imitater_entry.imitater_card_be_choosed()
+			_imitater_entry._cool_mask.max_value = 1.0
+			_imitater_entry._cool_mask.value = 1.0
+			return
+	_imitater_entry.imitater_card_be_choosed_cancal()
+
+
+## 将悬停原因放在现有右侧选卡提示区，沿用原版字体和浅黄描边文案。
+func _setup_hint() -> void:
+	_hint_label = Label.new()
+	_hint_label.position = Vector2(726, 413)
+	_hint_label.size = Vector2(314, 90)
+	_hint_label.mouse_filter = MOUSE_FILTER_IGNORE
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_label.add_theme_font_override("font", FONT)
+	_hint_label.add_theme_font_size_override("font_size", 17)
+	_hint_label.add_theme_color_override("font_color", Color("#ffdf91"))
+	_hint_label.add_theme_color_override("font_outline_color", Color("#3f2111"))
+	_hint_label.add_theme_constant_override("outline_size", 5)
+	_hint_label.z_index = 101 # 模仿弹层右侧同样可读，不拦截鼠标。
+	add_child(_hint_label)
+	if is_instance_valid(_scroll):
+		_scroll.get_v_scroll_bar().value_changed.connect(func(_value: float) -> void: _update_hint.call_deferred())
+
+
+## 获取 [param key] 的当前玩法限制说明。
+func _warning(key: int) -> String:
+	if plants:
+		var reason := _effective_plant_warning(LanDefenseRules.plant_id(key)) # 模仿卡和目标普通卡共享实际种植条件。
+		return reason if reason.is_empty() or reason.begins_with("不推荐") else "不推荐：" + reason
+	var reason := _rules.config.zombie_warning(key) # 地图限制或有条件的僵尸玩法说明。
+	return reason
+
+
+## 查询 [param id] 的最终植物用途提示；白天睡觉的蘑菇在选入普通或模仿咖啡豆后取消灰罩。
+func _effective_plant_warning(id: int) -> String:
+	var reason := _rules.config.plant_warning(id) # 地形或特殊玩法警告不受咖啡豆影响。
+	if reason.contains("咖啡豆"):
+		for key: int in pages[0]: # 普通和模仿咖啡豆均可唤醒睡眠植物。
+			if LanDefenseRules.plant_id(key) == CharacterRegistry.PlantType.P036CoffeeBean:
+				return ""
+	return reason
+
+
+## 植物阵容变化后同步普通候选和模仿目标的警告。恢复警告时不会重复创建提示控件。
+func _refresh_plant_warnings() -> void:
+	if not plants:
+		return
+	for card: Card in _candidates: # 普通植物候选均保留原始植物编号。
+		if _effective_plant_warning(card.card_reference.content_id).is_empty():
+			_bank.clear_candidate_warning(card)
+		else:
+			_bank.warn_candidate(card, false)
+	for card: Card in _imitater_cards.values(): # 模仿卡共享目标植物的地图限制。
+		if _effective_plant_warning(card.card_reference.content_id).is_empty():
+			_bank.clear_candidate_warning(card)
+		else:
+			_bank.warn_candidate(card, false)
+	_update_hint()
+
+
+## 按最新悬停坐标查找可见的候选及其玩法说明，不受隐藏或视口外卡片影响。
+func _update_hint() -> void:
+	if not is_instance_valid(_hint_label):
+		return
+	_hint_label.text = ""
+	if is_instance_valid(_imitater_modal) and _imitater_modal.visible:
+		for key: int in _imitater_cards: # 模仿弹层打开时只显示模仿目标的原因。
+			if _source_area(key).has_point(_hovered):
+				_hint_label.text = _warning(key)
+				return
+	elif _candidate_viewport().has_point(_hovered):
+		for index: int in range(_pool.size()): # 只响应实际可见区域中的候选。
+			if _area(index).has_point(_hovered):
+				_hint_label.text = _warning(_pool[index])
+				return
 
 
 ## 使用 [param reason] 显示主机或本地校验结果；空字符串表示成功锁定。
@@ -184,8 +368,19 @@ func _clear() -> void:
 
 ## 点击 [param id] 切换选择，后续卡向本组最左侧空格靠拢。
 func _toggle(id: int) -> void:
+	var imitate := plants and LanDefenseRules.is_imitater_key(id) # 模仿卡身份不同于目标普通植物。
+	if _locked or (not _pool.has(id) and (not imitate or not _imitater_cards.has(id))):
+		return
+	if not plants and not _rules.config.zombie_selectable(id):
+		# 禁选候选仅供查看，绝不进入选卡页或消耗槽位。
+		SoundManager.play_other_SFX("buzzer")
+		return
 	var group := 0 if plants else _rules.config.group_for(id) # 每个兵种唯一的分组。
 	var chosen: PackedInt32Array = pages[group] # 当前组内的选择顺序。
+	if imitate and not chosen.has(id):
+		for selected: int in chosen: # 已经选了另一种模仿卡时保持原先阵容。
+			if LanDefenseRules.is_imitater_key(selected):
+				return
 	if chosen.has(id):
 		chosen.remove_at(chosen.find(id))
 	elif chosen.size() < _bank.groups.count(group):
@@ -200,9 +395,10 @@ func _toggle(id: int) -> void:
 
 ## 沿用单机的 0.2 秒移卡方式。[param id] 未选时返回候选区，否则移向 [param slot_index] 对应的格子。
 func _move_card(id: int, slot_index: int) -> void:
-	var source := _pool.find(id) # 原候选位置不随上栏顺序变化。
-	var candidate := _candidates[source] # 下方保留的底卡。
-	var home := _area(source).position - _bank.position # 考虑候选区的滚动偏移。
+	var imitate := plants and LanDefenseRules.is_imitater_key(id) # 判断模仿卡的单独候选来源。
+	var source := _pool.find(id) # 普通候选索引；模仿目标保存在独立字典。
+	var candidate: Card = _imitater_cards[id] if imitate else _candidates[source] # 下方保留的底卡。
+	var home := _source_area(id).position - _bank.position # 考虑候选区滚动与模仿弹层。
 	if not _moving.has(id):
 		var copy := _bank.make_card(candidate.card_reference, true) # 本轮选卡只创建一次。
 		copy.position = home
@@ -214,7 +410,7 @@ func _move_card(id: int, slot_index: int) -> void:
 		_flights[id].kill()
 		_flights.erase(id)
 	var selected := slot_index >= 0 # 负数表示撤回。
-	if not selected and not _area(source).intersects(_candidate_viewport()):
+	if not selected and not imitate and not _area(source).intersects(_candidate_viewport()):
 		# 候选已滚出视口时直接恢复底卡，避免副本飞到种子栏或底部按钮外。
 		card.hide()
 		candidate.modulate = Color.WHITE
@@ -227,8 +423,8 @@ func _move_card(id: int, slot_index: int) -> void:
 	card.move_to_front()
 	var tween := card.create_tween() # 只驱动这一张卡。
 	_flights[id] = tween
-	if selected or _scroll == null:
-		var target := _bank.slot(slot_index).position - _bank.position if selected else home # 固定槽位或无滚动候选局部位置。
+	if selected or imitate or _scroll == null:
+		var target := _bank.slot(slot_index).position - _bank.position if selected else home # 固定槽位或模仿入口及无滚动候选位置。
 		tween.tween_property(card, "position", target, 0.2)
 	else:
 		tween.tween_method(_return_step.bind(card, source, card.position), 0.0, 1.0, 0.2)
@@ -259,7 +455,7 @@ func _refresh() -> void:
 			var old := _bank.cards[index] # 之前占据该格的角色。
 			var id := chosen[offset] if offset < chosen.size() else -1 # 新角色或空位。
 			if old != null:
-				var previous := old.card_reference.content_id # 仍留在组内的角色由新位置负责移动。
+				var previous := LanDefenseRules.card_key(old.card_reference) # 用完整模仿编码识别仍留在组内的卡。
 				if previous == id:
 					continue
 				if not chosen.has(previous):
@@ -268,6 +464,8 @@ func _refresh() -> void:
 			if id >= 0:
 				_move_card(id, index)
 				_bank.cards[index] = _moving[id]
+	_update_imitater_entry()
+	_refresh_plant_warnings()
 	queue_redraw()
 
 
@@ -275,7 +473,17 @@ func _refresh() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		leave.emit()
+		if is_instance_valid(_imitater_modal) and _imitater_modal.visible:
+			_close_imitater()
+		else:
+			leave.emit()
+
+
+## 统一观察鼠标移动 [param event]，即使按钮或滚动条先消耗该事件也会清除过时的候选悬停提示。
+func _input(event: InputEvent) -> void:
+	if is_visible_in_tree() and event is InputEventMouseMotion:
+		_hovered = get_global_transform().affine_inverse() * event.position
+		_update_hint()
 
 
 ## [param event] 只处理候选及已选卡片，按钮沿用原版点击动画。
@@ -286,7 +494,7 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	for index: int in range(_bank.cards.size()): # 顶部点击取消。
 		if _bank.cards[index] != null and _bank.slot(index).has_point(event.position):
-			_toggle(_bank.cards[index].card_reference.content_id)
+			_toggle(LanDefenseRules.card_key(_bank.cards[index].card_reference))
 			return
 	if _scroll != null and not _candidate_viewport().has_point(event.position):
 		return

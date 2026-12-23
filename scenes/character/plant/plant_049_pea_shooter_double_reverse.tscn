@@ -3,6 +3,7 @@
 [ext_resource type="PackedScene" uid="uid://bb3ca0a5g0fr0" path="res://scenes/character/plant/plant_008_pea_shooter_double.tscn" id="1_s1wyg"]
 
 [node name="Plant049PeaShooterDoubleReverse" instance=ExtResource("1_s1wyg")]
+plant_type = 49
 
 [node name="BodyCorrect" parent="Body" index="0"]
 position = Vector2(42, -72)
