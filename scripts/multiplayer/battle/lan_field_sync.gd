@@ -50,6 +50,8 @@ const ID_KEY: StringName = &"lan_entity_id"
 
 ## 当前对局的场地与镜头，生命周期由控制器管理。
 var _field: LanFrontField
+## 同步节拍按真实时间计算，而插值使用游戏秒；上限需随房主选择的倍速换算。
+var _match_speed: int = 1
 ## 单调递增的局内编号，删除后不复用。
 var _next_id: int = 1
 ## 仅房主收集的一次性表现事件，每个可靠批次只发送一次。
@@ -80,9 +82,10 @@ var _show_plants := false
 var _show_zombies := false
 
 
-## [param field] 为本机场地，[param options] 来自锁定的房间，未开启的血条在两端都隐藏。
-func _init(field: LanFrontField, options := PackedStringArray()) -> void:
+## [param field] 为本机场地，[param options] 决定血条显示，[param speed] 将真实网络采样窗口换算为游戏秒。
+func _init(field: LanFrontField, options := PackedStringArray(), speed: int = 1) -> void:
 	_field = field
+	_match_speed = speed
 	_show_plants = options.has("plant_hp")
 	_show_zombies = options.has("zombie_hp")
 	if field.authoritative:
@@ -396,7 +399,7 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 	_field.plant_views.clear()
 	var step := stamp - _stamp # 同一战斗时间可能收到多次操作确认，不重置飞行时间。
 	if step > 0.0 or final_frame:
-		_interval = clampf(step, 1.0 / 60.0, 0.1)
+		_interval = clampf(step, 1.0 / 60.0, 0.1 * _match_speed)
 		_stamp = stamp
 		_age = 0.0
 	# 固定步长依次取出每个实体的记录。
@@ -434,6 +437,7 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 ## 客机在相邻快照之间按 [param delta] 游戏秒平滑移动，不预测攻击、扣血或死亡。
 func interpolate(delta: float) -> void:
 	_age += delta
+	var horizon := 0.16 * _match_speed # 只允许弹丸在缺包后的约 160 真实毫秒内延续原速度。
 	var fraction := minf(1.0, _age / maxf(0.001, _interval)) # 等速走完本次快照之间的路径。
 	for id: int in _targets: # 只移动尚存在的展示节点。
 		if is_instance_valid(_views[id]):
@@ -441,10 +445,10 @@ func interpolate(delta: float) -> void:
 			if _velocity.has(id):
 				# 横向运动独立于快照间隔，三线射手纵向变道仍使用主机位置。
 				var speed := _velocity[id].x # 像素每秒，来自单机直线弹丸运动组件。
-				var dt := clampf(0.16 - _age + delta, 0.0, delta) # 短暂抖动继续飞，断网不无限外推。
+				var dt := clampf(horizon - _age + delta, 0.0, delta) # 短暂抖动继续飞，断网不无限外推。
 				var travel := speed * dt # 本渲染帧的自然位移。
 				var next_x := _views[id].global_position.x + travel # 不以操作确认到达时刻重新起步。
-				var drift := _targets[id].x + speed * minf(_age, 0.16) - next_x # 小误差分多帧消化。
+				var drift := _targets[id].x + speed * minf(_age, horizon) - next_x # 小误差分多帧消化。
 				var limit := absf(travel) * 0.2 # 修正不超过正常步长的两成，避免倒退和停顿。
 				pos.x = next_x + clampf(drift * minf(dt * 10.0, 1.0), -limit, limit)
 			_views[id].global_position = pos

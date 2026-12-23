@@ -38,8 +38,10 @@ var _guest_finished := false
 var _load_deadline := 0
 ## 当客机连续收不到快照时停止发送新动作，短时丢包留给下一张完整快照恢复。
 const STALL_SECONDS := 2.0
-## 两次完整状态同步的目标间隔，单位为游戏秒。
-const FRAME_INTERVAL := 1.0 / 15.0
+## 普通快照的目标间隔，真实微秒。无论几倍速都维持约每秒 15 次，关键操作仍即时发布。
+const SNAPSHOT_USEC := 66667
+## 暂停时只需每秒四次心跳，不消耗游戏时间。
+const HEARTBEAT_USEC := 250000
 ## 等待草坪加载确认的最长秒数，避免对端资源缺失时留在空战场。
 const LOAD_TIMEOUT := 20.0
 ## 单个普通帧分片的内容上限，给 ENet、RPC 路径与参数预留空间，避免超过网络包大小。
@@ -74,8 +76,16 @@ var _sync: LanFieldSync
 var _running := false
 ## 终局可靠帧一经接受即停止推进和接收操作。
 var _ended := false
-## 下一帧广播的剩余游戏秒数。
-var _wait := 0.0
+## 下一次广播的单调实际时钟期限，单位为微秒，不随暂停或对局速率变化。
+var _next_frame_usec := 0
+## 本局已临时接管引擎时钟；在结算、断线或离开场景时只恢复一次。
+var _clock_active := false
+## 进入战斗前的时间倍率、物理频率与单渲染帧补算上限，恢复时不覆盖个人设置。
+var _previous_scale := 1.0
+## 进入战斗前每个真实秒的物理步数。
+var _previous_ticks := 60
+## 进入战斗前单个渲染帧允许补算的最大物理步数。
+var _previous_steps := 8
 ## 主机已发出或客机已应用的最新完整帧序号。
 var _frame := 0
 ## 客机最新发出或主机最新处理的请求序号，重复请求不执行。
@@ -84,8 +94,12 @@ var _request_number := 0
 var _host_again := false
 ## 客机投票只由已经入房的连接本人发出。
 var _guest_again := false
-## 客机距上一份有效战斗快照经过的游戏秒数；开始和恢复连接时归零。
-var _silence := 0.0
+## 客机最后一次应用有效快照的单调时间戳，0 表示本局尚未收到过快照。
+var _last_packet_usec := 0
+## 客机距最新有效快照的真实秒数；高倍速不会提前触发卡顿或断线提示。
+var _silence: float:
+	get:
+		return (Time.get_ticks_usec() - _last_packet_usec) / 1000000.0 if _last_packet_usec != 0 else 0.0
 ## 客机只缓存最新一个尚未拼齐的普通帧；新帧到达时可以直接舍弃旧帧。
 var _assembling := 0
 ## 当前帧各分片按序排列，空字节数组表示尚未收到。
@@ -182,11 +196,11 @@ func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 				# 碾压肢体声随两端的原版动作各自触发，无需再次转发。
 				if clip != null and clip != SoundManager.SFXCharacterMap[&"limbs_pop"] and not _sounds.has(clip):
 					_sounds.append(clip)
-	for option: StringName in [&"plant2", &"lawnmower"]: # 种下时的音效已随原版泥土粒子在本机播放。
+	for option: StringName in [&"plant2", &"lawnmower", &"dirt_rise"]: # 铲除、小推车与僵尸投放音效；植物种植由两端原版泥土粒子播放。
 		_sounds.append(SoundManager.SFXOtherMap[option])
 	if _room.is_host:
 		SoundManager.sfx_played.connect(_remember_sound)
-	_sync = LanFieldSync.new(_field, _room.enabled_options)
+	_sync = LanFieldSync.new(_field, _room.enabled_options, _room.match_speed)
 	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
 	_hud.command.connect(_send_command)
 	_hud.leave.connect(_room.leave_room, CONNECT_DEFERRED)
@@ -240,10 +254,34 @@ func _intro_finished(number: int) -> void:
 	_try_start()
 
 
+## 仅在可操作阶段临时接管全局游戏时间；同步提升物理频率，避免三倍速时每步位移或伤害结算变粗。
+func _start_clock() -> void:
+	if _clock_active:
+		return
+	_clock_active = true
+	_previous_scale = Engine.time_scale
+	_previous_ticks = Engine.physics_ticks_per_second
+	_previous_steps = Engine.max_physics_steps_per_frame
+	var speed := _room.match_speed # 阵营锁定后的房间档位；两端取同一值，不写单机配置。
+	Engine.physics_ticks_per_second = _previous_ticks * speed
+	Engine.max_physics_steps_per_frame = _previous_steps * speed
+	Engine.time_scale = float(speed)
+
+
+## 结算演出或离开场景前立即恢复菜单与单机时钟；未进入战斗的提前离场不更改任何设置。
+func _restore_clock() -> void:
+	if _clock_active:
+		Engine.time_scale = _previous_scale
+		Engine.physics_ticks_per_second = _previous_ticks
+		Engine.max_physics_steps_per_frame = _previous_steps
+		_clock_active = false
+
+
 ## 仅房主在两端都结束提示后启动一次布防、天降阳光及战斗快照。
 func _try_start() -> void:
 	if _running or _ended or not _local_finished or not _guest_finished:
 		return
+	_start_clock()
 	_running = true
 	_rules.start(_field)
 	_publish(true)
@@ -258,7 +296,6 @@ func _physics_process(delta: float) -> void:
 			_room.leave_room.call_deferred("战场加载超时，已返回大厅。")
 		return
 	if not _room.is_host:
-		_silence += delta
 		if _silence >= LOAD_TIMEOUT:
 			_room.leave_room.call_deferred("长时间未收到战斗状态，已返回大厅。")
 			return
@@ -268,23 +305,20 @@ func _physics_process(delta: float) -> void:
 		return
 	if _pause_id != 0:
 		# 暂停期间仍发送心跳，客机照常检测网络中断。
-		_wait -= delta
 		if Time.get_ticks_msec() >= _deadline:
 			_set_pause(0)
 			_publish(true)
-		elif _wait <= 0.0:
+		elif Time.get_ticks_usec() >= _next_frame_usec:
 			_publish(false)
-			_wait = 0.25
 		return
 	_elapsed += delta
 	# 即使在物理帧之间收到进屋事件，也要确保发出可靠终局帧。
 	var previous := _rules.phase
 	var previous_wave := _rules.wave # 自动解锁可能不改变投放阶段。
 	_rules.advance(delta)
-	_wait -= delta
 	if previous_wave != _rules.wave or previous != _rules.phase or _rules.phase == LanDefenseRules.Phase.Finished:
 		_publish(true)
-	elif _wait <= 0.0:
+	elif Time.get_ticks_usec() >= _next_frame_usec:
 		_publish(false)
 
 
@@ -303,6 +337,7 @@ func _set_pause(player: int) -> void:
 
 ## 断线或切场景时停止本局开场音效，并恢复单机和大厅的暂停状态。
 func _exit_tree() -> void:
+	_restore_clock()
 	if _opening:
 		# 原版开场提示使用全局音效池；离开本局后不再保留其 Ogg 播放实例。
 		var cue: AudioStream = SoundManager.SFXOtherMap[&"readysetplant"] # 本局开场音频资源。
@@ -431,8 +466,14 @@ func _rejected(reason: String) -> void:
 func _publish(confirmed: bool) -> void:
 	_frame += 1
 	# 可靠操作帧不能推迟下一次例行采样，避免连续收光时运动快照节奏被打断。
-	if _frame == 1 or _wait <= 0.0 or _wait > FRAME_INTERVAL:
-		_wait = FRAME_INTERVAL
+	var now := Time.get_ticks_usec() # 单调真实时钟，掉帧后不集中补发积压的网络包。
+	var period := HEARTBEAT_USEC if _pause_id != 0 else SNAPSHOT_USEC # 暂停改用稀疏心跳。
+	if _frame == 1 or _next_frame_usec > now + period:
+		_next_frame_usec = now + period
+	elif now >= _next_frame_usec:
+		_next_frame_usec += period
+		if _next_frame_usec <= now:
+			_next_frame_usec = now + period
 	# 规则与实体来自同一物理时刻，主机界面也使用这份快照。
 	var state := _rules.snapshot()
 	state.match_number = _room.match_number
@@ -518,7 +559,8 @@ func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> voi
 	if _room.is_host or _ended or _field == null or state.match_number != _room.match_number \
 			or serial <= _frame or entities.size() % LanFieldSync.Slot.SIZE != 0:
 		return
-	_silence = 0.0
+	_last_packet_usec = Time.get_ticks_usec()
+	_start_clock()
 	_hud.show_stall(false)
 	_running = true
 	_frame = serial
@@ -540,6 +582,7 @@ func _show(state: Dictionary, entities: PackedInt32Array) -> void:
 		print("[LAN] 对战结束，局号 ", _room.match_number, "，波次 ", state.wave + 1, "，获胜阵营 ", state.winner)
 		_ended = true
 		_running = false
+		_restore_clock()
 		_field.main_game_progress = MainGameManager.E_MainGameProgress.GAME_OVER
 		_field.process_mode = Node.PROCESS_MODE_DISABLED
 		_present_end(state)

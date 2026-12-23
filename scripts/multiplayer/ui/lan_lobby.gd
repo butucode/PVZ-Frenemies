@@ -48,6 +48,10 @@ var _battle: Node
 var _console: Control
 ## 按房间选项编号索引复选框，每次打开时读取本房间的值。
 var _switches: Dictionary[String, CheckBox] = {}
+## 仅在房间选项面板中显示的离散速率滑杆，不写入单机设置。
+var _speed_slider: HSlider
+## 同步显示当前档位，拖动或重新打开选项时都会更新。
+var _speed_label: Label
 
 
 ## 填充地址列表并连接本地操作。只有主动创建或加入房间才会打开网络连接。
@@ -90,6 +94,19 @@ func _build_console() -> void:
 		section.add_child(box)
 		_switches[key] = box
 	template.free()
+	_speed_label = Label.new()
+	section.add_child(_speed_label)
+	_speed_slider = HSlider.new()
+	_speed_slider.min_value = LanRoom.NORMAL_SPEED
+	_speed_slider.max_value = LanRoom.MAX_SPEED
+	_speed_slider.step = 1.0
+	_speed_slider.tick_count = LanRoom.MAX_SPEED - LanRoom.NORMAL_SPEED + 1
+	_speed_slider.ticks_on_borders = true
+	_speed_slider.custom_minimum_size = Vector2(260, 32)
+	_speed_slider.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_speed_slider.tooltip_text = "拖动选择 1、2 或 3 倍速；只影响本房间的对战。"
+	_speed_slider.value_changed.connect(_change_speed)
+	section.add_child(_speed_slider)
 	_console.get_node("Label").text = "对战选项"
 	_console.get_node("TextureButton").pressed.connect(_close_console)
 	_console.hide()
@@ -104,6 +121,8 @@ func _open_console() -> void:
 		return
 	for key: String in _switches: # 回填不触发网络发布。
 		_switches[key].set_pressed_no_signal(_room.enabled_options.has(key))
+	_speed_slider.set_value_no_signal(_room.match_speed)
+	_speed_label.text = "对局速率：%d 倍速" % _room.match_speed
 	$Board.hide()
 	_console.show()
 
@@ -111,6 +130,13 @@ func _open_console() -> void:
 ## 将 [param key] 的新状态 [param enabled] 即时交给房间验证和同步。
 func _toggle_option(enabled: bool, key: String) -> void:
 	_room.set_option(key, enabled)
+
+
+## 将滑杆的离散档位 [param value] 交房间校验；始终回显实际生效值，不以拖动结果代替权威状态。
+func _change_speed(value: float) -> void:
+	_room.set_match_speed(roundi(value))
+	_speed_slider.set_value_no_signal(_room.match_speed)
+	_speed_label.text = "对局速率：%d 倍速" % _room.match_speed
 
 
 ## 关闭控制台并恢复建房或等待界面。
@@ -229,6 +255,9 @@ func _refresh() -> void:
 	var connecting := _room.phase == LanRoom.Phase.Connecting
 	_options.visible = _room.phase == LanRoom.Phase.Offline or (_room.is_host and _room.phase == LanRoom.Phase.Waiting)
 	_options.disabled = not _room.can_edit_options()
+	if _room.mode_config != null:
+		$Board/Mode.text = _room.mode_config.display_name if _room.phase in [LanRoom.Phase.Offline, LanRoom.Phase.Connecting] \
+				else "%s  ·  对局速率 %d 倍" % [_room.mode_config.display_name, _room.match_speed]
 	if _console.visible and _options.disabled:
 		_close_console()
 	_setup.visible = _room.phase == LanRoom.Phase.Offline or connecting
