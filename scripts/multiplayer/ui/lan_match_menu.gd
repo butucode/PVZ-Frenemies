@@ -50,7 +50,7 @@ func _bind(button: BaseButton, callback: Callable) -> void:
 		button.pressed.disconnect(link.callable)
 	button.pressed.connect(callback)
 	button.focus_mode = FOCUS_NONE
-	CAPTION.center(button)
+	CAPTION.apply_style(button, 32 if button == primary else 22)
 
 
 ## 将 [param field] 当前局的入口和窗口移动到联机层，原场景资源不受影响。

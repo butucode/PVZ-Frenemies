@@ -135,8 +135,17 @@ func _build_console() -> void:
 	_speed_slider.value_changed.connect(_change_speed)
 	_speed_slider.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_speed_slider.tooltip_text = "拖动选择 1、2 或 3 倍速；只影响本房间的对战。"
-	_console.get_node("Label").text = "对战选项"
+	var heading: Label = _console.get_node("Label") # 清除控制台标题遗留的单机绿色宋体。
+	heading.text = "对战选项"
+	heading.add_theme_font_override("font", CAPTION.FONT)
+	heading.add_theme_font_size_override("font_size", 26)
+	heading.add_theme_color_override("font_color", CAPTION.NORMAL)
+	heading.add_theme_color_override("font_outline_color", CAPTION.OUTLINE)
+	heading.add_theme_constant_override("outline_size", CAPTION.OUTLINE_SIZE)
+	heading.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
 	_console.get_node("TextureButton").pressed.connect(_close_console)
+	CAPTION.apply_style(_console.get_node("TextureButton"), 18) # 保留原控制台窄按钮尺寸。
+	_console.get_node("TextureButton/Label").offset_right = -24.0 # 原贴图右侧红色关闭图标保留独立空间。
 	_console.hide()
 	var layer := CanvasLayer.new() # 隔离大厅石质按钮主题，保持单机复选框的透明背景。
 	add_child(layer)
@@ -206,10 +215,17 @@ func _build_leave_dialog() -> void:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 退出后果正文也去掉继承的纯绿宋体，与其他联机提示保持可读。
+	label.add_theme_font_override("font", CAPTION.FONT)
+	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_color_override("font_color", Color("#fff0ce"))
+	label.add_theme_color_override("font_outline_color", CAPTION.OUTLINE)
+	label.add_theme_constant_override("outline_size", 3)
+	label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
 	for button: BaseButton in [panel.get_node("confirm"), panel.get_node("cancel")]: # 不允许 Enter 或手柄意外确认断线。
 		button.focus_mode = Control.FOCUS_NONE
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		CAPTION.center(button)
+		CAPTION.apply_style(button, 19) # 90像素确认键容纳四字标题和描边。
 	panel.get_node("confirm").pressed.connect(_confirm_leave)
 	panel.get_node("cancel").pressed.connect(_close_leave_dialog)
 	_leave_confirm.hide()
