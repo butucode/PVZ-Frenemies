@@ -8,10 +8,10 @@ signal cancelled
 
 ## 复用单机挑战页面的完整纸面与标题石框。
 const PAPER := preload("res://assets/image/ui/ui_level/Challenge_Background.jpg")
-## 预告海报只使用现有的前院和屋顶背景，不加载战斗场景。
-const FRONT := preload("res://assets/image/background/background1.jpg")
-## 僵王预告用夜间屋顶。
-const ROOF := preload("res://assets/image/background/background6boss.jpg")
+## 用户确认的经典攻防战独立插画（4:3 原图），不加载战斗资源。
+const CLASSIC_POSTER := preload("res://resources/multiplayer/posters/LanMode_Classic.png")
+## 僵王博士的海报预告，仅作为美术，不注册未实现玩法。
+const BOSS_POSTER := preload("res://resources/multiplayer/posters/LanMode_Boss.png")
 ## 卡片、底部文本与原版选项面板的深色文字一致。
 const INK := Color("#51301b")
 ## 经典攻防的稳定模式编号，与当前房间配置进行核对。
@@ -110,22 +110,15 @@ func _build_card(available: bool, rect: Rect2) -> void:
 	add_child(card)
 	card.position = rect.position
 	card.size = rect.size
-	var art := Control.new() # 海报组合使用已存在的背景与角色部件。
+	# 直接展示完整插画，等比覆盖原来的海报区域，标题、徽章及选择逻辑仍由独立界面控件负责。
+	var art := _picture(card, CLASSIC_POSTER if available else BOSS_POSTER, Rect2(10, 10, 326, 246), true) # 原图4:3，轻微边缘裁切，不拉伸。
+	art.name = "ModeArtwork"
 	art.clip_contents = true
-	art.mouse_filter = MOUSE_FILTER_IGNORE
-	card.add_child(art)
-	art.position = Vector2(10, 10)
-	art.size = Vector2(326, 246)
-	if available:
-		_picture(art, FRONT, Rect2(-126, -12, 573, 257), true)
-		_classic_art(art)
-	else:
-		_picture(art, ROOF, Rect2(-109, -5, 573, 250), true)
-		_boss_art(art)
+	if not available:
 		art.modulate = Color("#b9b9c5")
 	_label(card, "经典攻防战" if available else "僵王博士模式", Rect2(8, 263, 328, 39), 28, Color("#fff1ae") if available else Color("#dfd4ad"), true)
 	_label(card, "植物防守 · 僵尸进攻" if available else "操控僵王 · 挑战植物防线", Rect2(8, 300, 328, 32), 18, Color("#ffedc9"))
-	var badge := Panel.new() # 标记置于海报右上，不盖住标题。
+	var badge := Panel.new() # 标记统一置于海报右下角，避免挡住僵王驾驶员及角色头部。
 	var badge_style := StyleBoxFlat.new() # 已选与预告区分状态。
 	badge_style.bg_color = Color("#436b22") if available else Color("#4a4751")
 	badge_style.border_color = Color("#d0e7a6") if available else Color("#aeabbd")
@@ -134,7 +127,7 @@ func _build_card(available: bool, rect: Rect2) -> void:
 	badge.add_theme_stylebox_override("panel", badge_style)
 	badge.mouse_filter = MOUSE_FILTER_IGNORE
 	card.add_child(badge)
-	badge.position = Vector2(232, 14)
+	badge.position = Vector2(232, 220)
 	badge.size = Vector2(100, 32)
 	_label(badge, "已选择" if available else "开发中", Rect2(0, 0, 100, 32), 17, Color("#e8ffc7") if available else Color("#eee2ca"))
 	var hit := Button.new() # 整张海报允许点击，视觉由底下原版素材组合负责；博士预告无事件。
@@ -153,56 +146,3 @@ func _build_card(available: bool, rect: Rect2) -> void:
 			_confirm.disabled = false)
 	else:
 		hit.tooltip_text = "该模式尚未开发完成"
-
-
-## 在 [param art] 内使用图鉴和卡牌目录的原装完整角色，不自行拆分身体。
-func _classic_art(art: Control) -> void:
-	_character(art, ResourceCardReference.CardType.Plant, 2, Rect2(14, 17, 96, 106))
-	_character(art, ResourceCardReference.CardType.Plant, 1, Rect2(4, 125, 121, 116))
-	_character(art, ResourceCardReference.CardType.Plant, 4, Rect2(115, 161, 75, 78))
-	_character(art, ResourceCardReference.CardType.Zombie, 3, Rect2(245, 12, 77, 170))
-	_character(art, ResourceCardReference.CardType.Zombie, 1, Rect2(197, 62, 114, 178))
-	_label(art, "VS", Rect2(121, 81, 84, 54), 38, Color("#fff0b5"), true)
-
-
-## 在 [param art] 内复用现有图鉴的完整机甲与驾驶员，仅展示预告，不创建战斗对象。
-func _boss_art(art: Control) -> void:
-	_character(art, ResourceCardReference.CardType.ZombieBoss, 1, Rect2(59, 3, 261, 239))
-	_character(art, ResourceCardReference.CardType.Plant, 1, Rect2(6, 164, 76, 75))
-	_character(art, ResourceCardReference.CardType.Plant, 4, Rect2(76, 187, 49, 54))
-
-
-## 将 [param type] 和 [param id] 指定的完整静态卡牌美术按比例放入 [param rect]，不改变内部姿势或纹理。
-## [param art] 仅持有独立的展示副本，不含碰撞、攻击或战斗初始化脚本。
-func _character(art: Control, type: int, id: int, rect: Rect2) -> void:
-	var reference := ResourceCardReference.create(type, id) # 各类别编号独立，由统一目录核对。
-	var preview := AllCards.create_static_preview(reference) # 与图鉴共用的完整静态预览节点。
-	if preview == null:
-		return
-	preview.name = "PosterCharacter_%d_%d" % [type, id]
-	preview.transform = Transform2D.IDENTITY
-	preview.show()
-	art.add_child(preview)
-	var bounds := _preview_bounds(preview, preview.get_global_transform().affine_inverse()) # 保留所有已组装图像的原始相对关系。
-	if not bounds.has_area():
-		preview.queue_free()
-		return
-	var factor := minf(rect.size.x / bounds.size.x, rect.size.y / bounds.size.y) # 等比适配，不拉伸肢体。
-	preview.scale = Vector2.ONE * factor
-	# 底边对齐在草坪或屋顶的指定区域，让完整双脚或叶片自然落地。
-	preview.position = Vector2(rect.get_center().x - bounds.get_center().x * factor, rect.end.y - bounds.end.y * factor)
-
-
-## 递归计算 [param node] 下可见贴图在 [param inverse] 所表示的预览根坐标系中的范围。
-## 不计隐藏眨眼、损伤或技能变体；保持原模板中每个部件已经设好的变换。
-func _preview_bounds(node: Node, inverse: Transform2D) -> Rect2:
-	if node is CanvasItem and not node.visible:
-		return Rect2()
-	var result := Rect2() # 空范围表示当前层没有有效可见贴图。
-	if node is Sprite2D and node.texture != null:
-		result = (inverse * node.get_global_transform()) * node.get_rect()
-	for child: Node in node.get_children(): # 静态角色的原始部件层级。
-		var child_bounds := _preview_bounds(child, inverse) # 当前子树实际可见范围。
-		if child_bounds.has_area():
-			result = result.merge(child_bounds) if result.has_area() else child_bounds
-	return result

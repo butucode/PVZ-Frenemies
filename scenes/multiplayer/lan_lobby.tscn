@@ -400,12 +400,11 @@ text = "复制 IP"
 [node name="ReadyButton" type="Button" parent="Board/Seats"]
 unique_name_in_owner = true
 layout_mode = 0
-offset_left = 510.0
-offset_top = 510.0
-offset_right = 728.0
-offset_bottom = 578.0
+offset_left = 522.0
+offset_top = 515.0
+offset_right = 716.0
+offset_bottom = 573.0
 mouse_default_cursor_shape = 2
-theme_override_font_sizes/font_size = 27
 text = "准备就绪"
 
 [node name="Options" type="Button" parent="Board"]
