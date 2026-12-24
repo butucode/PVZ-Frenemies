@@ -5,6 +5,10 @@ extends Control
 const WAIT_COLOR := Color("#ffe6aa")
 ## 玩家准备完成或分配为植物方时使用的颜色。
 const GREEN_COLOR := Color("#bbf471")
+## 原版菜单的亮草绿色，用于唯一的房间主操作；取消准备时恢复普通石质按钮字体。
+const READY_ACTION_COLOR := Color("#a2ff58")
+## 准备完成后取消准备的常规按钮文字颜色。
+const READY_CANCEL_COLOR := Color(1, 0.94, 0.68, 1)
 ## 僵尸方的阵营颜色。
 const ZOMBIE_COLOR := Color("#cec0ff")
 
@@ -446,7 +450,12 @@ func _refresh() -> void:
 	_ready_button.visible = _room.phase == LanRoom.Phase.Waiting
 	# 本机所在席位的确认状态，只有双方未锁定时可以取消准备。
 	var confirmed := _room.host_ready if _room.is_host else _room.guest_ready
-	_ready_button.text = "取消准备" if confirmed else "准备"
+	_ready_button.text = "取消准备" if confirmed else "准备就绪"
+	# 使用同一按钮的状态样式，避免改变准备与房间协议；缺少对手时仍用主题禁用色。
+	var action_color := READY_CANCEL_COLOR if confirmed else READY_ACTION_COLOR # 主操作亮绿，撤销动作恢复常规色。
+	_ready_button.add_theme_color_override("font_color", action_color)
+	_ready_button.add_theme_color_override("font_focus_color", action_color)
+	_ready_button.add_theme_color_override("font_hover_color", READY_CANCEL_COLOR if confirmed else Color("#c6ff89"))
 	_render_seat(_host_state, LanRoom.HOST_ID, _room.host_ready)
 	_render_seat(_guest_state, _room.guest_id, _room.guest_ready)
 	if _room.phase == LanRoom.Phase.Assigned:
@@ -460,7 +469,7 @@ func _refresh() -> void:
 	elif confirmed:
 		_show_status("你已准备，正在等待对方。")
 	else:
-		_show_status("双方准备好后，将随机分配植物方和僵尸方。")
+		_show_status("双方准备就绪后自动开始，随机分配植物方和僵尸方。")
 
 
 ## 在 [param label] 中显示 [param id] 的状态，[param confirmed] 表示已准备，编号 0 表示空位。

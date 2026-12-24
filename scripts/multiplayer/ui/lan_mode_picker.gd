@@ -155,25 +155,54 @@ func _build_card(available: bool, rect: Rect2) -> void:
 		hit.tooltip_text = "该模式尚未开发完成"
 
 
-## 在 [param art] 内组合本地已有的植物与僵尸部件，作为经典攻防的海报。
+## 在 [param art] 内使用图鉴和卡牌目录的原装完整角色，不自行拆分身体。
 func _classic_art(art: Control) -> void:
-	_picture(art, preload("res://assets/reanim/SunFlower_double_petals.png"), Rect2(12, 39, 119, 94))
-	_picture(art, preload("res://assets/reanim/SunFlower_head.png"), Rect2(37, 65, 70, 58))
-	_picture(art, preload("res://assets/reanim/PeaShooter_backleaf.png"), Rect2(20, 186, 110, 58))
-	_picture(art, preload("res://assets/reanim/PeaShooter_stalk_top.png"), Rect2(59, 172, 31, 61))
-	_picture(art, preload("res://assets/reanim/PeaShooter_Head.png"), Rect2(20, 121, 119, 113))
-	_picture(art, preload("res://assets/reanim/PeaShooter_mouth.png"), Rect2(106, 139, 47, 65))
-	_picture(art, preload("res://assets/reanim/Wallnut_body.png"), Rect2(145, 160, 70, 78))
-	_picture(art, preload("res://assets/reanim/Zombie_body.png"), Rect2(217, 112, 134, 141))
-	_picture(art, preload("res://assets/reanim/Zombie_head.png"), Rect2(217, 39, 99, 96))
-	_picture(art, preload("res://assets/reanim/Zombie_jaw.png"), Rect2(229, 114, 65, 29))
-	_label(art, "VS", Rect2(118, 70, 88, 64), 38, Color("#fff0b5"), true)
+	_character(art, ResourceCardReference.CardType.Plant, 2, Rect2(14, 17, 96, 106))
+	_character(art, ResourceCardReference.CardType.Plant, 1, Rect2(4, 125, 121, 116))
+	_character(art, ResourceCardReference.CardType.Plant, 4, Rect2(115, 161, 75, 78))
+	_character(art, ResourceCardReference.CardType.Zombie, 3, Rect2(245, 12, 77, 170))
+	_character(art, ResourceCardReference.CardType.Zombie, 1, Rect2(197, 62, 114, 178))
+	_label(art, "VS", Rect2(121, 81, 84, 54), 38, Color("#fff0b5"), true)
 
 
-## 在 [param art] 内组合已有的僵王机甲部件与夜屋顶，仅作为未来模式的预告。
+## 在 [param art] 内复用现有图鉴的完整机甲与驾驶员，仅展示预告，不创建战斗对象。
 func _boss_art(art: Control) -> void:
-	_picture(art, preload("res://assets/reanim/Zombie_boss_upperbody.png"), Rect2(145, 60, 254, 229))
-	_picture(art, preload("res://assets/reanim/Zombie_boss_jaw.png"), Rect2(85, 109, 149, 145))
-	_picture(art, preload("res://assets/reanim/Zombie_boss_eyeglow.png"), Rect2(54, 68, 141, 64))
-	_picture(art, preload("res://assets/reanim/Zombie_boss_head.png"), Rect2(44, 23, 193, 161))
-	_picture(art, preload("res://assets/reanim/Zombie_boss_head2.png"), Rect2(75, 13, 105, 40))
+	_character(art, ResourceCardReference.CardType.ZombieBoss, 1, Rect2(59, 3, 261, 239))
+	_character(art, ResourceCardReference.CardType.Plant, 1, Rect2(6, 164, 76, 75))
+	_character(art, ResourceCardReference.CardType.Plant, 4, Rect2(76, 187, 49, 54))
+
+
+## 将 [param type] 和 [param id] 指定的完整静态卡牌美术按比例放入 [param rect]，不改变内部姿势或纹理。
+## [param art] 仅持有独立的展示副本，不含碰撞、攻击或战斗初始化脚本。
+func _character(art: Control, type: int, id: int, rect: Rect2) -> void:
+	var reference := ResourceCardReference.create(type, id) # 各类别编号独立，由统一目录核对。
+	var preview := AllCards.create_static_preview(reference) # 与图鉴共用的完整静态预览节点。
+	if preview == null:
+		return
+	preview.name = "PosterCharacter_%d_%d" % [type, id]
+	preview.transform = Transform2D.IDENTITY
+	preview.show()
+	art.add_child(preview)
+	var bounds := _preview_bounds(preview, preview.get_global_transform().affine_inverse()) # 保留所有已组装图像的原始相对关系。
+	if not bounds.has_area():
+		preview.queue_free()
+		return
+	var factor := minf(rect.size.x / bounds.size.x, rect.size.y / bounds.size.y) # 等比适配，不拉伸肢体。
+	preview.scale = Vector2.ONE * factor
+	# 底边对齐在草坪或屋顶的指定区域，让完整双脚或叶片自然落地。
+	preview.position = Vector2(rect.get_center().x - bounds.get_center().x * factor, rect.end.y - bounds.end.y * factor)
+
+
+## 递归计算 [param node] 下可见贴图在 [param inverse] 所表示的预览根坐标系中的范围。
+## 不计隐藏眨眼、损伤或技能变体；保持原模板中每个部件已经设好的变换。
+func _preview_bounds(node: Node, inverse: Transform2D) -> Rect2:
+	if node is CanvasItem and not node.visible:
+		return Rect2()
+	var result := Rect2() # 空范围表示当前层没有有效可见贴图。
+	if node is Sprite2D and node.texture != null:
+		result = (inverse * node.get_global_transform()) * node.get_rect()
+	for child: Node in node.get_children(): # 静态角色的原始部件层级。
+		var child_bounds := _preview_bounds(child, inverse) # 当前子树实际可见范围。
+		if child_bounds.has_area():
+			result = result.merge(child_bounds) if result.has_area() else child_bounds
+	return result
