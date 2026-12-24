@@ -2,6 +2,11 @@
 extends Node
 class_name LanBattle
 
+## 本地玩家请求离房；由大厅统一显示确认窗，不直接断开网络。
+signal leave_requested
+## 双方选卡完成后通知大厅关闭可能尚未确认的离房窗口。
+signal selection_closed
+
 ## 单机菜单的联机操作适配。
 const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
 ## 两端从房主确认的实际投放同步本地音乐与末波警告，不发送额外网络事件。
@@ -123,7 +128,7 @@ func _ready() -> void:
 	$HUD.add_child(_picker)
 	_picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_picker.submitted.connect(_submit_mine)
-	_picker.leave.connect(_room.leave_room, CONNECT_DEFERRED)
+	_picker.leave.connect(leave_requested.emit)
 	_picker.setup(_rules, multiplayer.get_unique_id() == _room.plant_id)
 
 
@@ -199,7 +204,7 @@ func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 	_sync = LanFieldSync.new(_field, _room.enabled_options, _room.match_speed)
 	_hud.setup(_field, _rules, multiplayer.get_unique_id() == _room.plant_id)
 	_hud.command.connect(_send_command)
-	_hud.leave.connect(_room.leave_room, CONNECT_DEFERRED)
+	_hud.leave.connect(leave_requested.emit)
 	_hud.rematch.connect(_vote_again)
 	_intro = INTRO.new()
 	$HUD.add_child(_intro)
@@ -229,6 +234,7 @@ func _start_intro(number: int, scenery: PackedInt32Array) -> void:
 		_sync.display(scenery, true, 0.0)
 	_load_deadline = Time.get_ticks_msec() + int(LOAD_TIMEOUT * 1000)
 	_picker.hide()
+	selection_closed.emit() # 选卡权限结束后不将旧退出确认窗带入正式对局。
 	_picker.queue_free()
 	await _intro.play(_field, _hud._plants)
 	if not is_inside_tree() or number != _room.match_number:

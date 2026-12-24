@@ -274,16 +274,14 @@ func _shortcut(event: InputEventKey) -> int:
 	return -1
 
 
-## 键盘 [param event] 沿用单机数字键和铲子映射，Esc 先取消选中，再切换菜单。
+## 键盘 [param event] 沿用单机数字键和铲子映射，Esc 切换游戏菜单并取消当前手持，绝不离房。
 func _input(event: InputEvent) -> void:
 	if _state.is_empty() or _finished() or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	_pointer = get_local_mouse_position()
 	if event.keycode == KEY_ESCAPE:
-		if _selected != -1:
-			_selected = -1
-		else:
-			menu.toggle()
+		_selected = -1
+		menu.toggle()
 	elif menu.page != MENU.Page.Closed or _stalled or _state.pause_id != 0:
 		return
 	elif _plants and (event.is_action_pressed("ShortcutKeys_Shovel") or event.keycode == KEY_S):

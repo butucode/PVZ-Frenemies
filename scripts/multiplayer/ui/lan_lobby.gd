@@ -66,6 +66,14 @@ var _speed_label: Label
 var _role_layer: CanvasLayer
 ## 当前揭晓的淡入淡出动画；断线或再战时必须先终止。
 var _role_tween: Tween
+## 复用单机确认窗口，不让原场景的延迟回调接管退出流程。
+const LEAVE_DIALOG := preload("res://scenes/ui/dialog_confirm.tscn")
+## 原版可变按钮标题全幅居中工具。
+const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
+## 高于角色揭晓和战斗 HUD 的本地退出确认层。
+var _leave_confirm: Control
+## 记录弹窗创建时的房间状态，避免迟到确认作用于新房间或新对局。
+var _leave_context := Vector3i(-1, -1, -1)
 
 
 ## 填充地址列表并连接本地操作。只有主动创建或加入房间才会打开网络连接。
@@ -80,6 +88,7 @@ func _ready() -> void:
 	_back.pressed.connect(_go_back)
 	_build_console()
 	_build_mode_picker()
+	_build_leave_dialog()
 	_mode_button.pressed.connect(_open_mode_picker)
 	_options.pressed.connect(_open_console)
 	%CopyAddress.pressed.connect(_copy_address)
@@ -170,6 +179,91 @@ func _close_mode_picker() -> void:
 	$Board.show()
 
 
+## 使用单机现有墓碑确认面板和按钮，遮挡当前页面但不改变网络、阵容或战斗时间。
+func _build_leave_dialog() -> void:
+	var layer := CanvasLayer.new() # 高于 HUD 100 层与阵营揭晓 120 层，只在本地显示。
+	layer.layer = 130
+	add_child(layer)
+	_leave_confirm = LEAVE_DIALOG.instantiate()
+	_leave_confirm.name = "LeaveConfirm"
+	_leave_confirm.set_script(null) # 仅取原版美术和按钮，本地操作不使用单机的异步确认回调。
+	layer.add_child(_leave_confirm)
+	_leave_confirm.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_leave_confirm.mouse_filter = Control.MOUSE_FILTER_STOP
+	_leave_confirm.focus_mode = Control.FOCUS_ALL
+	var shade := ColorRect.new() # 阻止背景点击且保留当前场景作为上下文。
+	shade.color = Color(0, 0, 0, 0.48)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	_leave_confirm.add_child(shade)
+	_leave_confirm.move_child(shade, 0)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel: Panel = _leave_confirm.get_node("Panel") # 原版墓碑框保持原来大小及内部按钮比例。
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
+	var label: Label = panel.get_node("BoxContainer/Label") # 原版文本框居中显示当前退出后果。
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for button: BaseButton in [panel.get_node("confirm"), panel.get_node("cancel")]: # 不允许 Enter 或手柄意外确认断线。
+		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		CAPTION.center(button)
+	panel.get_node("confirm").pressed.connect(_confirm_leave)
+	panel.get_node("cancel").pressed.connect(_close_leave_dialog)
+	_leave_confirm.hide()
+
+
+## 返回当前房间/局号/对方编号，任何一项变化后旧确认窗口失效。
+func _current_leave_context() -> Vector3i:
+	return Vector3i(int(_room.phase), _room.match_number, _room.guest_id)
+
+
+## 大厅、揭晓、选卡与结算的显式离房操作共用原版确认窗口。
+## 关闭窗体只取消请求，真正退出由 [method _confirm_leave] 完成。
+func _request_leave() -> void:
+	if _room.phase not in [LanRoom.Phase.Waiting, LanRoom.Phase.Assigned] or _leave_confirm.visible:
+		return
+	_leave_context = _current_leave_context()
+	var panel: Panel = _leave_confirm.get_node("Panel") # 仅更改本地对话框文字。
+	var label: Label = panel.get_node("BoxContainer/Label") # 说明房主解散和客机离开的区别。
+	if _room.is_host:
+		label.text = "确定解散房间？\n" + ("对方也将断开连接。" if _room.guest_id != 0 else "当前房间将被关闭。")
+	else:
+		label.text = "确定离开房间？\n当前联机连接将断开。"
+	panel.get_node("confirm/Label").text = "确认解散" if _room.is_host else "确认离开"
+	# 清除背景按钮的键盘焦点，确认只能主动点击确认按钮。
+	var focus := get_viewport().gui_get_focus_owner() # 模仿弹层和房间按钮可能持有焦点。
+	if is_instance_valid(focus):
+		focus.release_focus()
+	_leave_confirm.show()
+	_leave_confirm.grab_focus()
+
+
+## 关闭退出确认，不影响当前场景、房间以及已选阵容。
+func _close_leave_dialog() -> void:
+	_leave_confirm.release_focus()
+	_leave_confirm.hide()
+	_leave_context = Vector3i(-1, -1, -1)
+
+
+## 只有点击确认且仍在原房间/同一局时才执行退出，避免事件分发期间销毁界面。
+func _confirm_leave() -> void:
+	if not _leave_confirm.visible or _leave_context != _current_leave_context():
+		_close_leave_dialog()
+		return
+	var context := _leave_context # 保留确认时上下文，检查延迟调用前是否发生重连或再战。
+	_close_leave_dialog()
+	_finish_leave.call_deferred(context)
+
+
+## [param context] 与确认时一致才真正关闭房间。
+func _finish_leave(context: Vector3i) -> void:
+	if context == _current_leave_context() and _room.phase in [LanRoom.Phase.Waiting, LanRoom.Phase.Assigned]:
+		_room.leave_room()
+
+
 ## 每次从房间重新读取开关，重建房间时不会沿用旧复选框的状态。
 func _open_console() -> void:
 	if not _room.can_edit_options():
@@ -212,6 +306,12 @@ func _enter_battle(plant_player_id: int, _zombie_player_id: int) -> void:
 		return
 	_battle = scene.instantiate()
 	_battle.name = "Battle"
+	_close_leave_dialog() # 大厅确认框不能跨阶段影响已分配的对局。
+	# 玩法发出本地退出请求和选卡结束通知，不直接依赖大厅的 UI 节点。
+	if _battle.has_signal("leave_requested"):
+		_battle.connect("leave_requested", _request_leave)
+	if _battle.has_signal("selection_closed"):
+		_battle.connect("selection_closed", _close_leave_dialog)
 	_mode_picker.hide()
 	$Board.hide()
 	$Lawn.hide()
@@ -302,6 +402,7 @@ func _clear_role_reveal() -> void:
 
 ## 对方断开或主动退出时立即撤下战场，避免旧节点继续收发消息或占用全局战场引用。
 func _exit_battle() -> void:
+	_close_leave_dialog()
 	_clear_role_reveal()
 	_battle.queue_free()
 	remove_child(_battle)
@@ -366,22 +467,31 @@ func _toggle_ready() -> void:
 	_room.set_local_ready(not (_room.host_ready if _room.is_host else _room.guest_ready))
 
 
-## 依次退出当前房间和大厅，主动退出时保持地址输入便于重新加入。
+## 尚未入房时返回主菜单或取消连接；已入房后任何离开入口均需二次确认。
 func _go_back() -> void:
 	if _room.phase == LanRoom.Phase.Offline:
 		get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.StartMenu])
-	else:
+	elif _room.phase == LanRoom.Phase.Connecting:
 		_room.leave_room()
+	else:
+		_request_leave()
 
 
-## 阵营揭晓时拦截 [param event] 的确认和取消键，防止旧焦点通过 Enter 或手柄提前提交阵容。
-## Esc 仍可直接离开房间，清理流程与正常退出一致。
+## [param event] 优先处理退出确认窗的键盘输入；Esc 只取消弹窗，阵营揭晓时 Esc 只请求确认。
+## 禁止 Enter 或手柄确认穿透遮罩，避免误提交阵容或误离开房间。
 func _input(event: InputEvent) -> void:
+	if _leave_confirm.visible:
+		if event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			_close_leave_dialog()
+		elif event is InputEventKey or event is InputEventJoypadButton:
+			get_viewport().set_input_as_handled()
+		return
 	if not is_instance_valid(_role_layer):
 		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		_room.leave_room.call_deferred()
+		_request_leave()
 	elif event.is_action("ui_accept"):
 		get_viewport().set_input_as_handled()
 
@@ -402,6 +512,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## 根据房间完整状态刷新入口、席位与提示，重连时不沿用上一局的准备或阵营显示。
 func _refresh() -> void:
+	if _leave_confirm.visible and _leave_context != _current_leave_context():
+		_close_leave_dialog()
 	if is_instance_valid(_battle) and _room.phase != LanRoom.Phase.Assigned:
 		_exit_battle()
 	# 建连期间保留地址供核对，锁定重复提交，只允许取消。

@@ -4,7 +4,7 @@ class_name LanLoadoutPanel
 
 ## 提交 [param pages] 中各页的已选角色编号，每页按点击顺序排列。
 signal submitted(pages: Array)
-## 主动放弃本局并离开房间。
+## 请求显示离房确认窗口，由大厅处理；不直接断开连接。
 signal leave
 
 ## 前院底图与大厅一致。
@@ -693,7 +693,7 @@ func _refresh() -> void:
 	queue_redraw()
 
 
-## 处理 [param event] 的退出快捷键，即使已锁定也可以离开。
+## 处理 [param event] 的返回快捷键；先关闭模仿者弹层，否则请求离房确认，不直接退出。
 func _unhandled_input(event: InputEvent) -> void:
 	if is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
