@@ -11,6 +11,10 @@ const CARD_SIZE := Vector2(50, 70)
 const EDGE := 14
 ## 组框下方的波号字体。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
+## 原版我是僵尸的脑子素材，不引入额外美术。
+const BRAIN := preload("res://assets/image/main_game_item/brain.png")
+## 阵容揭晓只展示角色，不公开进攻价格与库存。
+var _showcase := false
 ## 当前卡槽第一张卡距木框的横向偏移，单位为逻辑像素。
 var _inset := EDGE
 ## 单机出战栏和资源数字。
@@ -33,6 +37,7 @@ var titles: Array[Label] = []
 ## [param showcase] 为双方共看的开场阵容，隐藏资源牌，仅展示角色和解锁分组。
 func setup(rules: LanDefenseRules, defense: bool, choosing: bool, showcase := false) -> void:
 	plants = defense
+	_showcase = showcase
 	_match_config = rules.config
 	position = Vector2(133, 0)
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -172,25 +177,53 @@ func make_card(reference: ResourceCardReference, choosing: bool) -> Card:
 	if plants:
 		card.sun_cost = _match_config.plant_base_cost(reference.content_id)
 		card.cool_time = _match_config.plant_base_cooldown(reference.content_id)
-	if not plants:
-		# 覆盖普通卡面自带的阳光符号，僵尸方只显示数量或解锁提示。
-		var strip := ColorRect.new() # 复用原费用区，避免误认为僵尸消耗阳光。
+	if not plants and not _showcase:
+		# 底部原有价格区保留快捷键空间，使用脑子图标与价格区分阳光。
+		var strip := ColorRect.new() # 原版种子卡价格栏的底色。
+		strip.name = "BrainStrip"
 		strip.position = Vector2(3, 53)
 		strip.size = Vector2(44, 15)
-		strip.color = Color("#f3f1e5") # 取自原版 SeedPacket_Larger.png 的价格栏实色。
+		strip.color = Color("#f3f1e5")
 		card.add_child(strip)
-		var count := Label.new() # 按兵种标出可用名额。
+		var icon := TextureRect.new() # 脑力币种标志。
+		icon.texture = BRAIN
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.position = Vector2(17, 53)
+		icon.size = Vector2(14, 14)
+		card.add_child(icon)
+		var price := Label.new() # 价格始终与共享余额分开。
+		price.name = "BrainPrice"
+		price.position = Vector2(30, 51)
+		price.size = Vector2(17, 19)
+		price.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		price.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		price.add_theme_font_override("font", card.cost.get_theme_font("font"))
+		price.add_theme_font_size_override("font_size", 14)
+		price.add_theme_constant_override("outline_size", 0)
+		price.add_theme_color_override("font_color", Color("#321e0b"))
+		card.add_child(price)
+		var count := Label.new() # 右上独立库存角标，遮罩上层始终可读。
 		count.name = "Stock"
-		count.position = strip.position - Vector2(0, 2)
-		count.size = strip.size
+		count.position = Vector2(20, 3)
+		count.size = Vector2(27, 15)
 		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		count.add_theme_font_override("font", card.cost.get_theme_font("font"))
-		count.add_theme_font_size_override("font_size", 14)
-		count.add_theme_constant_override("outline_size", 0)
-		count.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
-		count.add_theme_color_override("font_outline_color", Color.TRANSPARENT)
-		count.add_theme_color_override("font_color", Color("#321e0b"))
+		count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		count.add_theme_font_override("font", FONT)
+		count.add_theme_font_size_override("font_size", 12)
+		var settings := LabelSettings.new() # 独立标签样式，避免继承单机卡面的绿色字体。
+		settings.font = card.cost.get_theme_font("font")
+		settings.font_size = 13
+		settings.font_color = Color("#fff0d9")
+		settings.outline_size = 3 # 使用原版风格的深色描边而不是遮挡立绘的矩形背景。
+		settings.outline_color = Color("#4b3021")
+		count.label_settings = settings
 		card.add_child(count)
+		var first := _match_config.group_for(reference.content_id) # 候选先显示首次解锁价格和库存。
+		var rule := _match_config.waves[first].get_rule(reference.content_id) # 仅从本局配置读取。
+		price.text = str(rule.brain_cost)
+		count.text = "×%d" % rule.max_deployments
+		count.visible = true
 	ignore_input(card)
 	return card
 
@@ -203,11 +236,11 @@ func warn_candidate(card: Card, blocked: bool) -> void:
 	mask.value = 1.0
 	mask.show()
 	if blocked and card.has_node("Stock"):
-		var stock: Label = card.get_node("Stock") # 禁选兵种不显示可投放数量。
-		stock.text = ""
-		# 名额底板晚于原卡灰罩创建；禁选时将灰罩提升到名额区上方，使整张卡与植物遮罩一致。
-		if mask.get_index() < stock.get_index():
-			card.move_child(mask, stock.get_index())
+		var stock: Label = card.get_node("Stock") # 禁选提示占用顶部，隐藏独立库存角标。
+		stock.hide()
+		card.get_node("BrainStrip").modulate = Color("#858585")
+		# 不适用时遮罩覆盖价格区，但文字仍可辨认。
+		card.move_child(mask, -1)
 	var text := "不适用" if blocked else "不推荐" # 两个阵营共用顶部醒目提示，只区分语义。
 	if card.has_node("CandidateWarning"):
 		var existing: Label = card.get_node("CandidateWarning") # 已存在的提示只需更新内容和可见性。
@@ -242,11 +275,8 @@ func place(index: int, reference: ResourceCardReference) -> void:
 	if index < 10:
 		card.set_shortcut((index + 1) % 10)
 	if not plants:
-		# 僵尸卡的名额底色后加，快捷键必须绘在它上面，并给剩余数量和解锁文字留出独立空间。
+		# 快捷键在价格条左侧独立显示。
 		card.move_child(card.short_cut, -1)
-		var stock: Label = card.get_node("Stock") # 左下角保留与原版植物卡一致的数字位置。
-		stock.position.x = 13
-		stock.size.x = 34
 	cards[index] = card
 	card.position = slot(index).position - position
 
@@ -269,11 +299,19 @@ func refresh(state: Dictionary, rules: LanDefenseRules, selected: int) -> void:
 		var disabled: bool = state.sun < card.sun_cost # 植物需费用足够。
 		if not plants:
 			var locked: bool = groups[index] > state.wave # 未解锁组不显示虚假的可用数字。
-			var left := rules.remaining(id, state.wave, state.deployed.get(id, 0), state.quota) # 含结转。
-			var stock: Label = card.get_node("Stock") # 小字号用于三字提示。
-			stock.add_theme_font_size_override("font_size", 11 if locked else 14)
+			var spent: int = state.stock_used.get(id, 0) # 主机累计已使用的免费次数。
+			var left := rules.stock_remaining(id, state.wave, spent) # 额外脑力购买不影响免费库存。
+			var stock: Label = card.get_node("Stock") # 未解锁提示占满顶部，解锁后恢复右上角。
+			stock.position.x = 3 if locked else 20
+			stock.size.x = 44 if locked else 27
+			stock.label_settings.font = FONT if locked else card.cost.get_theme_font("font")
+			stock.label_settings.font_size = 11 if locked else 13
+			stock.label_settings.font_color = Color("#ffdf91") if locked else Color("#fff0d9")
 			stock.text = "未解锁" if locked else "×%d" % left
-			disabled = locked or left <= 0 or state.phase != LanDefenseRules.Phase.Deploying
+			stock.visible = true
+			var price := rules.brain_cost(id, groups[index] if locked else state.wave) # 未开放也显示未来价格。
+			card.get_node("BrainPrice").text = str(price)
+			disabled = locked or rules.remaining(id, state.wave, spent, state.quota) <= 0 or state.phase != LanDefenseRules.Phase.Deploying
 			if not locked:
 				duration = rules.zombie_cooldown_duration(id, state.wave, state.wave_elapsed)
 		var mask: ProgressBar = card.get_node("ProgressBar") # 单机冷却遮罩，由快照更新。

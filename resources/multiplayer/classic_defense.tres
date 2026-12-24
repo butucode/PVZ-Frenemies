@@ -8,37 +8,41 @@
 resource_name = "普通"
 script = ExtResource("rule")
 zombie_type = 1
+brain_cost = 1
 cooldown_seconds = 3.0
-max_deployments = 0
+max_deployments = 15
 
 [sub_resource type="Resource" id="Rule_1_Cone"]
 resource_name = "路障"
 script = ExtResource("rule")
 zombie_type = 3
+brain_cost = 2
 cooldown_seconds = 5.0
 opening_delay_seconds = 20.0
-max_deployments = 0
+max_deployments = 15
 
 [sub_resource type="Resource" id="Rule_1_Paper"]
 resource_name = "读报"
 script = ExtResource("rule")
 zombie_type = 6
+brain_cost = 3
 cooldown_seconds = 6.0
 opening_delay_seconds = 40.0
-max_deployments = 0
+max_deployments = 15
 
 [sub_resource type="Resource" id="Rule_1_Flag"]
 resource_name = "旗帜"
 script = ExtResource("rule")
 zombie_type = 2
+brain_cost = 2
 cooldown_seconds = 4.0
 opening_delay_seconds = 18.0
-max_deployments = 0
+max_deployments = 15
 
 [sub_resource type="Resource" id="Wave_1"]
 resource_name = "第1波"
 script = ExtResource("wave")
-quota = 15
+quota = 10
 card_slots = 3
 unlock_seconds = 180.0
 cooldown_start_multiplier = 9.0
@@ -50,27 +54,31 @@ candidates = Array[ExtResource("rule")]([SubResource("Rule_1_Norm"), SubResource
 resource_name = "普通"
 script = ExtResource("rule")
 zombie_type = 1
+brain_cost = 1
 cooldown_seconds = 2.0
-max_deployments = 0
+max_deployments = 10
 
 [sub_resource type="Resource" id="Rule_2_Cone"]
 resource_name = "路障"
 script = ExtResource("rule")
 zombie_type = 3
+brain_cost = 2
 cooldown_seconds = 4.0
-max_deployments = 0
+max_deployments = 10
 
 [sub_resource type="Resource" id="Rule_2_Paper"]
 resource_name = "读报"
 script = ExtResource("rule")
 zombie_type = 6
+brain_cost = 3
 cooldown_seconds = 4.0
-max_deployments = 0
+max_deployments = 10
 
 [sub_resource type="Resource" id="Rule_2_Bucket"]
 resource_name = "铁桶"
 script = ExtResource("rule")
 zombie_type = 5
+brain_cost = 3
 cooldown_seconds = 8.0
 opening_delay_seconds = 6.0
 max_deployments = 10
@@ -79,6 +87,7 @@ max_deployments = 10
 resource_name = "撑杆跳"
 script = ExtResource("rule")
 zombie_type = 4
+brain_cost = 3
 cooldown_seconds = 10.0
 opening_delay_seconds = 10.0
 max_deployments = 8
@@ -87,6 +96,7 @@ max_deployments = 8
 resource_name = "铁栅门"
 script = ExtResource("rule")
 zombie_type = 7
+brain_cost = 3
 cooldown_seconds = 10.0
 opening_delay_seconds = 14.0
 max_deployments = 8
@@ -95,13 +105,15 @@ max_deployments = 8
 resource_name = "旗帜"
 script = ExtResource("rule")
 zombie_type = 2
+brain_cost = 2
 cooldown_seconds = 3.0
-max_deployments = 0
+max_deployments = 10
 
 [sub_resource type="Resource" id="Rule_2_Dancer"]
 resource_name = "伴舞"
 script = ExtResource("rule")
 zombie_type = 10
+brain_cost = 1
 cooldown_seconds = 5.0
 opening_delay_seconds = 9.0
 max_deployments = 12
@@ -110,6 +122,7 @@ max_deployments = 12
 resource_name = "鸭圈"
 script = ExtResource("rule")
 zombie_type = 11
+brain_cost = 1
 cooldown_seconds = 4.0
 opening_delay_seconds = 6.0
 max_deployments = 12
@@ -118,6 +131,7 @@ max_deployments = 12
 resource_name = "潜水"
 script = ExtResource("rule")
 zombie_type = 12
+brain_cost = 2
 cooldown_seconds = 9.0
 opening_delay_seconds = 15.0
 max_deployments = 6
@@ -126,6 +140,7 @@ max_deployments = 6
 resource_name = "冰车"
 script = ExtResource("rule")
 zombie_type = 13
+brain_cost = 5
 cooldown_seconds = 16.0
 opening_delay_seconds = 30.0
 max_deployments = 2
@@ -134,6 +149,7 @@ max_deployments = 2
 resource_name = "海豚"
 script = ExtResource("rule")
 zombie_type = 15
+brain_cost = 4
 cooldown_seconds = 12.0
 opening_delay_seconds = 22.0
 max_deployments = 4
@@ -142,6 +158,7 @@ max_deployments = 4
 resource_name = "小丑"
 script = ExtResource("rule")
 zombie_type = 16
+brain_cost = 4
 cooldown_seconds = 14.0
 opening_delay_seconds = 25.0
 max_deployments = 3
@@ -150,6 +167,7 @@ max_deployments = 3
 resource_name = "跳跳"
 script = ExtResource("rule")
 zombie_type = 19
+brain_cost = 4
 cooldown_seconds = 12.0
 opening_delay_seconds = 20.0
 max_deployments = 4
@@ -158,6 +176,7 @@ max_deployments = 4
 resource_name = "雪人"
 script = ExtResource("rule")
 zombie_type = 20
+brain_cost = 2
 cooldown_seconds = 13.0
 opening_delay_seconds = 24.0
 max_deployments = 2
@@ -166,6 +185,7 @@ max_deployments = 2
 resource_name = "小鬼"
 script = ExtResource("rule")
 zombie_type = 25
+brain_cost = 1
 cooldown_seconds = 4.0
 opening_delay_seconds = 8.0
 max_deployments = 12
@@ -173,7 +193,7 @@ max_deployments = 12
 [sub_resource type="Resource" id="Wave_2"]
 resource_name = "第2波"
 script = ExtResource("wave")
-quota = 25
+quota = 20
 card_slots = 3
 unlock_seconds = 210.0
 cooldown_start_multiplier = 3.0
@@ -185,27 +205,31 @@ candidates = Array[ExtResource("rule")]([SubResource("Rule_2_Norm"), SubResource
 resource_name = "普通"
 script = ExtResource("rule")
 zombie_type = 1
+brain_cost = 1
 cooldown_seconds = 0.0
-max_deployments = 0
+max_deployments = 20
 
 [sub_resource type="Resource" id="Rule_3_Cone"]
 resource_name = "路障"
 script = ExtResource("rule")
 zombie_type = 3
+brain_cost = 2
 cooldown_seconds = 1.0
-max_deployments = 0
+max_deployments = 20
 
 [sub_resource type="Resource" id="Rule_3_Paper"]
 resource_name = "读报"
 script = ExtResource("rule")
 zombie_type = 6
+brain_cost = 3
 cooldown_seconds = 1.5
-max_deployments = 0
+max_deployments = 20
 
 [sub_resource type="Resource" id="Rule_3_Bucket"]
 resource_name = "铁桶"
 script = ExtResource("rule")
 zombie_type = 5
+brain_cost = 3
 cooldown_seconds = 2.0
 max_deployments = 10
 
@@ -213,6 +237,7 @@ max_deployments = 10
 resource_name = "撑杆跳"
 script = ExtResource("rule")
 zombie_type = 4
+brain_cost = 3
 cooldown_seconds = 2.5
 max_deployments = 8
 
@@ -220,6 +245,7 @@ max_deployments = 8
 resource_name = "铁栅门"
 script = ExtResource("rule")
 zombie_type = 7
+brain_cost = 3
 cooldown_seconds = 2.5
 max_deployments = 8
 
@@ -227,6 +253,7 @@ max_deployments = 8
 resource_name = "橄榄球"
 script = ExtResource("rule")
 zombie_type = 8
+brain_cost = 5
 cooldown_seconds = 3.0
 max_deployments = 5
 
@@ -234,6 +261,7 @@ max_deployments = 5
 resource_name = "梯子"
 script = ExtResource("rule")
 zombie_type = 22
+brain_cost = 4
 cooldown_seconds = 3.0
 max_deployments = 5
 
@@ -241,6 +269,7 @@ max_deployments = 5
 resource_name = "巨人"
 script = ExtResource("rule")
 zombie_type = 24
+brain_cost = 6
 cooldown_seconds = 5.0
 max_deployments = 3
 
@@ -248,13 +277,15 @@ max_deployments = 3
 resource_name = "旗帜"
 script = ExtResource("rule")
 zombie_type = 2
+brain_cost = 2
 cooldown_seconds = 1.0
-max_deployments = 0
+max_deployments = 20
 
 [sub_resource type="Resource" id="Rule_3_Dancer"]
 resource_name = "伴舞"
 script = ExtResource("rule")
 zombie_type = 10
+brain_cost = 1
 cooldown_seconds = 1.5
 max_deployments = 10
 
@@ -262,6 +293,7 @@ max_deployments = 10
 resource_name = "鸭圈"
 script = ExtResource("rule")
 zombie_type = 11
+brain_cost = 1
 cooldown_seconds = 1.0
 max_deployments = 12
 
@@ -269,6 +301,7 @@ max_deployments = 12
 resource_name = "潜水"
 script = ExtResource("rule")
 zombie_type = 12
+brain_cost = 2
 cooldown_seconds = 3.0
 max_deployments = 6
 
@@ -276,6 +309,7 @@ max_deployments = 6
 resource_name = "冰车"
 script = ExtResource("rule")
 zombie_type = 13
+brain_cost = 5
 cooldown_seconds = 5.0
 max_deployments = 3
 
@@ -283,6 +317,7 @@ max_deployments = 3
 resource_name = "海豚"
 script = ExtResource("rule")
 zombie_type = 15
+brain_cost = 4
 cooldown_seconds = 3.5
 max_deployments = 5
 
@@ -290,6 +325,7 @@ max_deployments = 5
 resource_name = "小丑"
 script = ExtResource("rule")
 zombie_type = 16
+brain_cost = 4
 cooldown_seconds = 4.0
 max_deployments = 4
 
@@ -297,6 +333,7 @@ max_deployments = 4
 resource_name = "跳跳"
 script = ExtResource("rule")
 zombie_type = 19
+brain_cost = 4
 cooldown_seconds = 3.5
 max_deployments = 5
 
@@ -304,6 +341,7 @@ max_deployments = 5
 resource_name = "雪人"
 script = ExtResource("rule")
 zombie_type = 20
+brain_cost = 2
 cooldown_seconds = 4.0
 max_deployments = 3
 
@@ -311,6 +349,7 @@ max_deployments = 3
 resource_name = "小鬼"
 script = ExtResource("rule")
 zombie_type = 25
+brain_cost = 1
 cooldown_seconds = 1.0
 max_deployments = 12
 
@@ -318,6 +357,7 @@ max_deployments = 12
 resource_name = "舞王"
 script = ExtResource("rule")
 zombie_type = 9
+brain_cost = 6
 cooldown_seconds = 6.0
 opening_delay_seconds = 8.0
 max_deployments = 2
@@ -326,6 +366,7 @@ max_deployments = 2
 resource_name = "雪橇"
 script = ExtResource("rule")
 zombie_type = 14
+brain_cost = 5
 cooldown_seconds = 5.0
 opening_delay_seconds = 7.0
 max_deployments = 3
@@ -334,6 +375,7 @@ max_deployments = 3
 resource_name = "气球"
 script = ExtResource("rule")
 zombie_type = 17
+brain_cost = 4
 cooldown_seconds = 5.0
 opening_delay_seconds = 7.0
 max_deployments = 4
@@ -342,6 +384,7 @@ max_deployments = 4
 resource_name = "矿工"
 script = ExtResource("rule")
 zombie_type = 18
+brain_cost = 4
 cooldown_seconds = 5.0
 opening_delay_seconds = 7.0
 max_deployments = 3
@@ -350,6 +393,7 @@ max_deployments = 3
 resource_name = "蹦极"
 script = ExtResource("rule")
 zombie_type = 21
+brain_cost = 4
 cooldown_seconds = 6.0
 opening_delay_seconds = 8.0
 max_deployments = 2
@@ -358,6 +402,7 @@ max_deployments = 2
 resource_name = "投篮车"
 script = ExtResource("rule")
 zombie_type = 23
+brain_cost = 5
 cooldown_seconds = 5.0
 opening_delay_seconds = 7.0
 max_deployments = 3
@@ -365,7 +410,7 @@ max_deployments = 3
 [sub_resource type="Resource" id="Wave_3"]
 resource_name = "第3波"
 script = ExtResource("wave")
-quota = 40
+quota = 30
 card_slots = 4
 unlock_seconds = 0.0
 cooldown_start_multiplier = 1.5
@@ -384,6 +429,5 @@ allow_imitater = true
 plant_cost_overrides = Dictionary[int, int]({1001: 125, 1002: 200, 1003: 300})
 plant_cooldown_overrides = Dictionary[int, float]({1001: 30.0, 1002: 50.0, 1003: 75.0})
 preparation_seconds = 15.0
-intermission_seconds = 10.0
 waves = Array[ExtResource("wave")]([SubResource("Wave_1"), SubResource("Wave_2"), SubResource("Wave_3")])
 reminders = PackedStringArray("等你这会儿，向日葵都打了三个哈欠。", "战术想好了没？隔壁蜗牛都到家了！", "你是在等下一季春天吗？", "草坪都快长成森林啦！")

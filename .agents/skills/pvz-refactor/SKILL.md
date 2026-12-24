@@ -1,6 +1,6 @@
 ---
 name: pvz-refactor
-description: Use when 在 GodotPVZ-Dream 项目审查重构机会、拆分职责、整理依赖或实施保留行为的重构，涉及 GDScript、场景、资源、全局服务、角色组件、子弹或状态机。普通功能开发、玩法调参和纯排版不适用。
+description: Use when 在 PVZ-Frenemies（植物大战僵尸：冤家路窄）项目审查重构机会、拆分职责、整理依赖或实施保留行为的重构，涉及 GDScript、场景、资源、全局服务、角色组件、子弹或状态机。普通功能开发、玩法调参和纯排版不适用。
 ---
 
 # PVZ 项目重构

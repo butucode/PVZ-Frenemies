@@ -88,13 +88,6 @@
 [ext_resource type="Texture2D" uid="uid://dygmxfnai40iw" path="res://assets/image/ui/ui_start_menu/PresentOpen.png" id="84_x7dp7"]
 [ext_resource type="Texture2D" uid="uid://om7aubyyu3le" path="res://assets/image/ui/ui_level/SeedChooser_Button2.png" id="85_lan"]
 
-[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_lan"]
-texture = ExtResource("85_lan")
-texture_margin_left = 12.0
-texture_margin_top = 8.0
-texture_margin_right = 12.0
-texture_margin_bottom = 9.0
-
 [sub_resource type="Animation" id="Animation_xll4c"]
 resource_name = "Idle"
 length = 10.0
@@ -1307,6 +1300,13 @@ font_color = Color(0, 0, 0, 1)
 font = ExtResource("54_343qg")
 font_color = Color(1, 1, 0.62352943, 1)
 
+[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_lan"]
+texture = ExtResource("85_lan")
+texture_margin_left = 12.0
+texture_margin_top = 8.0
+texture_margin_right = 12.0
+texture_margin_bottom = 9.0
+
 [sub_resource type="Animation" id="Animation_63h8x"]
 resource_name = "Idle"
 length = 2.0
@@ -2214,7 +2214,7 @@ offset_right = 98.0
 offset_bottom = 240.0
 texture = ExtResource("56_b7wor")
 
-[node name="LanButton" type="Button" parent="WoodSign"]
+[node name="LanButton" type="Button" parent="WoodSign" unique_id=1092874150]
 layout_mode = 0
 offset_left = 108.0
 offset_top = 209.0
@@ -2222,14 +2222,14 @@ offset_right = 290.0
 offset_bottom = 253.0
 mouse_default_cursor_shape = 2
 theme_override_colors/font_color = Color(0.24, 0.14, 0.06, 1)
-theme_override_colors/font_hover_color = Color(0.12, 0.4, 0.05, 1)
-theme_override_colors/font_pressed_color = Color(0.48, 0.21, 0.04, 1)
 theme_override_colors/font_focus_color = Color(0.12, 0.4, 0.05, 1)
+theme_override_colors/font_pressed_color = Color(0.48, 0.21, 0.04, 1)
+theme_override_colors/font_hover_color = Color(0.12, 0.4, 0.05, 1)
 theme_override_fonts/font = ExtResource("54_343qg")
 theme_override_font_sizes/font_size = 22
 theme_override_styles/normal = SubResource("StyleBoxTexture_lan")
-theme_override_styles/hover = SubResource("StyleBoxTexture_lan")
 theme_override_styles/pressed = SubResource("StyleBoxTexture_lan")
+theme_override_styles/hover = SubResource("StyleBoxTexture_lan")
 text = "局域网对战"
 
 [node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=1486086871]
@@ -2389,6 +2389,7 @@ self_modulate = Color(1, 1, 1, 1)
 show_behind_parent = false
 top_level = false
 clip_children = 0
+oversampling_with_scale = 0
 light_mask = 1
 visibility_layer = 1
 z_index = 0
@@ -2398,9 +2399,10 @@ texture_filter = 0
 texture_repeat = 0
 material = null
 use_parent_material = false
-clip_contents = false
 custom_minimum_size = Vector2(0, 0)
-layout_direction = 0
+custom_maximum_size = Vector2(-1, -1)
+propagate_maximum_size = false
+clip_contents = false
 layout_mode = 0
 anchors_preset = 0
 anchor_left = 0.0
@@ -2420,7 +2422,17 @@ pivot_offset_ratio = Vector2(0, 0)
 size_flags_horizontal = 1
 size_flags_vertical = 1
 size_flags_stretch_ratio = 1.0
+offset_transform_enabled = false
+offset_transform_position = Vector2(0, 0)
+offset_transform_position_ratio = Vector2(0, 0)
+offset_transform_scale = Vector2(1, 1)
+offset_transform_rotation = 0.0
+offset_transform_pivot = Vector2(0, 0)
+offset_transform_pivot_ratio = Vector2(0.5, 0.5)
+offset_transform_visual_only = true
 localize_numeral_system = true
+layout_direction = 0
+translation_context = &""
 tooltip_text = ""
 tooltip_auto_translate_mode = 0
 focus_neighbor_left = NodePath("")

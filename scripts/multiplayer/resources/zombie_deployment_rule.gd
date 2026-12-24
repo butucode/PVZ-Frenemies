@@ -8,10 +8,12 @@ class_name ZombieDeploymentRule
 @export_range(0.0, 300.0, 0.1, "or_greater") var cooldown_seconds: float = 0.0
 ## 首次解锁后第一次可投放前的等待（游戏秒），不会在每次投放或后续波次重复触发。
 @export_range(0.0, 60.0, 0.1, "or_greater") var opening_delay_seconds: float = 0.0
-## 本波可主动投放该兵种的次数；0 表示只受本波总量限制，技能召唤物不占名额。
+## 免费库存耗尽后每次额外投放消耗的脑力，至少为 1；技能召唤物不额外收费。
+@export_range(1, 1000, 1) var brain_cost: int = 1
+## 本波新增的免费投放库存；0 表示没有新增免费库存，技能召唤物不占次数。
 @export_range(0, 1000, 1, "or_greater") var max_deployments: int = 0
 
 
-## 返回在 [param wave_quota] 个总名额内该兵种最多能占的名额，只计算次数，不预测操作时机。
-func capacity(wave_quota: int) -> int:
-	return wave_quota if max_deployments == 0 else mini(max_deployments, wave_quota)
+## [param wave_quota] 为本波新增脑力；检查该兵种至少可使用一份新库存或脑力投放。
+func has_deployment(wave_quota: int) -> bool:
+	return max_deployments > 0 or brain_cost <= wave_quota

@@ -5,6 +5,8 @@ extends Control
 signal confirmed(mode_id: StringName)
 ## 返回大厅，不更动房间规则。
 signal cancelled
+## 查看当前选中模式的玩法说明，不改变选择。
+signal rules_requested(mode_id: StringName)
 
 ## 复用单机挑战页面的完整纸面与标题石框。
 const PAPER := preload("res://assets/image/ui/ui_level/Challenge_Background.jpg")
@@ -24,6 +26,8 @@ var _selected: StringName = CLASSIC_ID
 var _confirm: Button
 ## 房主当前选择的状态文字。
 var _selection: Label
+## 已实现模式的玩法说明入口。
+var _rules: Button
 
 
 ## 构建纸面、两张独立模式海报及底部操作区；所有子节点随大厅销毁。
@@ -34,8 +38,12 @@ func build() -> void:
 	_label(self, "请选择本局对战玩法", Rect2(0, 97, 1066, 39), 20, INK)
 	_build_card(true, Rect2(169, 142, 346, 346))
 	_build_card(false, Rect2(552, 142, 344, 346))
-	_selection = _label(self, "当前选择：经典攻防战", Rect2(145, 518, 450, 45), 19, INK)
+	_selection = _label(self, "当前选择：经典攻防战", Rect2(145, 518, 330, 45), 19, INK)
 	_selection.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_rules = _button(self, "玩法说明", Rect2(477, 515, 136, 50))
+	_rules.name = "Rules"
+	CAPTION.set_role(_rules, CAPTION.Role.Secondary)
+	_rules.pressed.connect(func() -> void: rules_requested.emit(_selected))
 	var back := _button(self, "返回", Rect2(631, 515, 136, 50)) # 只关闭海报页。
 	back.name = "Back"
 	CAPTION.set_role(back, CAPTION.Role.Secondary)
@@ -50,6 +58,7 @@ func build() -> void:
 func open(config: BattleModeConfig) -> void:
 	_selected = config.get_mode_id() if config != null else &""
 	_confirm.disabled = _selected != CLASSIC_ID
+	_rules.disabled = config == null or config.get_rulebook().is_empty()
 	_selection.text = "当前选择：" + config.display_name if config != null else "当前玩法配置缺失"
 	show()
 

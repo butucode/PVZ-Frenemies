@@ -2,11 +2,11 @@
 extends Resource
 class_name DefenseWaveConfig
 
-## 本波可成功投放的僵尸总数，至少为 1。
-@export_range(1, 1000, 1, "or_greater") var quota: int = 15
+## 本波追加的脑力预算，至少为 1；并非投放只数。
+@export_range(1, 1000, 1, "or_greater") var quota: int = 20
 ## 此组新增兵种的固定槽位数，允许空位。
 @export_range(1, 15) var card_slots: int = 3
-## 自动开放下一组的间隔（游戏秒），0 表示仅清场推进。解锁不清空未用名额。
+## 自动开放下一组的间隔（游戏秒），0 表示仅清场推进。解锁不清空未用脑力。
 @export_range(0.0, 600.0, 1.0, "or_greater") var unlock_seconds: float = 0.0
 ## 本波开始时的冷却时长倍率，0 表示该波初始无冷却。
 @export_range(0.0, 10.0, 0.05, "or_greater") var cooldown_start_multiplier: float = 1.0
@@ -34,12 +34,12 @@ func cooldown_multiplier(elapsed: float) -> float:
 	return lerpf(cooldown_start_multiplier, cooldown_end_multiplier, clampf(elapsed / cooldown_ramp_seconds, 0.0, 1.0))
 
 
-## 返回本波配置错误；同时检查全部兵种能否用完名额。
+## 返回本波配置错误；同时检查是否存在可用兵种。
 func validate() -> PackedStringArray:
 	# 错误由上层配置统一补充波次编号。
 	var errors := PackedStringArray()
 	if quota < 1:
-		errors.append("投放名额必须为正数。")
+		errors.append("脑力预算必须为正数。")
 	if card_slots < 1 or card_slots > 15:
 		errors.append("卡槽数必须在 1 至 15 之间。")
 	if not is_finite(unlock_seconds) or unlock_seconds < 0.0:
@@ -52,8 +52,8 @@ func validate() -> PackedStringArray:
 
 	# 兵种编号只登记一次，重复条目不能增加投放能力。
 	var seen: Dictionary[int, bool] = {}
-	# 本波所有已开放兵种的理论总容量。
-	var available := 0
+	# 本波至少有一个可利用新增库存或脑力投放的候选。
+	var available := false
 	# 候选下标用于在编辑器中定位错误条目。
 	for index: int in range(candidates.size()):
 		# 当前兵种及其本波独立限制。
@@ -65,24 +65,24 @@ func validate() -> PackedStringArray:
 			errors.append("僵尸编号 %d 重复。" % rule.zombie_type)
 			continue
 		seen[rule.zombie_type] = true
-		if not is_finite(rule.cooldown_seconds) or rule.cooldown_seconds < 0.0 or rule.max_deployments < 0 \
+		if not is_finite(rule.cooldown_seconds) or rule.cooldown_seconds < 0.0 or rule.max_deployments < 0 or rule.brain_cost < 1 \
 				or not is_finite(rule.opening_delay_seconds) or rule.opening_delay_seconds < 0.0:
 			errors.append("僵尸编号 %d 的冷却或次数上限无效。" % rule.zombie_type)
 			continue
-		available += rule.capacity(quota)
-	if available < quota:
-		errors.append("所有兵种的次数上限之和小于投放名额。")
+		available = available or rule.has_deployment(quota)
+	if not available:
+		errors.append("本波没有可使用新增库存或脑力投放的兵种。")
 	return errors
 
 
-## 检查已通过引用身份校验的 [param deck] 包含此前已解锁的卡片时能否用完本波名额；成功返回空字符串。
+## 检查已通过引用身份校验的 [param deck] 是否至少包含一个稳定可投放兵种；成功返回空字符串。
 func validate_deck(deck: Array) -> String:
 	if deck.is_empty():
 		return "请至少选择一种基础僵尸。"
-	# 仅以本波已选择的不同兵种计算可用名额。
+	# 检查本波已选择的不同兵种。
 	var selected: Dictionary[int, bool] = {}
-	# 投放次数不足的阵容会使不限时波次无法结束。
-	var available := 0
+	# 至少一个不依赖冰道或植物目标的兵种可投放。
+	var available := false
 	# 每张卡必须属于本波僵尸池；不能提交植物、僵王或重复卡牌。
 	for reference: ResourceCardReference in deck:
 		if reference.card_type != ResourceCardReference.CardType.Zombie:
@@ -92,9 +92,9 @@ func validate_deck(deck: Array) -> String:
 		if rule == null or selected.has(reference.content_id):
 			return "所选僵尸未在本波开放或已重复选择。"
 		selected[reference.content_id] = true
-		# 冰道与有植物目标并不能保证始终存在，不把雪橇和蹦极计入必能用完的最低容量。
+		# 冰道与有植物目标并不能保证始终存在，不将雪橇和蹦极视为稳定投放兵种。
 		if reference.content_id not in [14, 21]:
-			available += rule.capacity(quota)
-	if available < quota:
-		return "可稳定投放的兵种最多 %d 只，少于本波的 %d 个名额。" % [available, quota]
+			available = available or rule.has_deployment(quota)
+	if not available:
+		return "请选择至少一种具有免费库存或能用新增脑力购买的稳定投放兵种。"
 	return ""

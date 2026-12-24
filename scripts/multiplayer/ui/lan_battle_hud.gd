@@ -39,6 +39,20 @@ const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
 const COUNTDOWN_WOOD := preload("res://assets/image/ui/ui_card/SeedBank.png")
 ## 去掉阳光标牌后的九宫格木框，创建一次并随战斗界面释放。
 var _countdown_wood: StyleBoxTexture
+## 原版石质按钮外框，僵尸方布防及脑力牌共用。
+const COUNTDOWN_STONE := preload("res://assets/image/ui/ui_main_game_menu/UI_BG/button_BG.png")
+## 复用我是僵尸模式真实脑子图像。
+const BRAIN_ICON := preload("res://assets/image/main_game_item/brain.png")
+## 石牌九宫格，保留原图边角。
+var _countdown_stone: StyleBoxTexture
+## 脑力余额变动的真实时间，用于读数弹跳。
+var _brain_change_ms := -1000
+## 当前加点特效所用的增量与起始时间。
+var _brain_added := 0
+## 当前加点特效起始的真实毫秒。
+var _brain_added_ms := -2000
+## 倒计时切换到脑力余额的真实时间。
+var _brain_switch_ms := -1000
 ## 只修改本局菜单节点的联机适配器。
 const MENU := preload("res://scripts/multiplayer/ui/lan_match_menu.gd")
 ## 一整局保持固定顺序的卡槽；草坪加载前保持空引用，避免退出选卡时遗留游离节点。
@@ -127,6 +141,12 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	_countdown_wood.texture_margin_right = 12.0
 	_countdown_wood.texture_margin_top = 10.0
 	_countdown_wood.texture_margin_bottom = 10.0
+	_countdown_stone = StyleBoxTexture.new()
+	_countdown_stone.texture = COUNTDOWN_STONE
+	_countdown_stone.texture_margin_left = 14.0
+	_countdown_stone.texture_margin_right = 14.0
+	_countdown_stone.texture_margin_top = 10.0
+	_countdown_stone.texture_margin_bottom = 10.0
 	for index: int in range(_cards.size()): # 原位保留未解锁和未选择的格子。
 		if _cards[index] != null:
 			bank.place(index, _cards[index])
@@ -148,7 +168,7 @@ func setup(field: LanFrontField, rules: LanDefenseRules, plants: bool) -> void:
 	menu = MENU.new()
 	menu.z_index = 5
 	add_child(menu)
-	menu.setup(field)
+	menu.setup(field, plants)
 	menu.request.connect(_request_menu)
 	menu.again.connect(rematch.emit)
 	menu.leave.connect(leave.emit)
@@ -184,11 +204,22 @@ func fly_sun(point: Vector2, value: int) -> void:
 
 ## 用主机确认的 [param state] 和 [param entities] 刷新画面，不自行计算剩余资源。
 func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
+	if not _plants and not _state.is_empty():
+		if _state.phase == LanDefenseRules.Phase.Preparing and state.phase != LanDefenseRules.Phase.Preparing:
+			_brain_switch_ms = Time.get_ticks_msec()
+		if _state.quota != state.quota:
+			_brain_change_ms = Time.get_ticks_msec()
+		if state.wave > _state.wave:
+			_brain_added = _rules.config.waves[state.wave].quota
+			_brain_added_ms = Time.get_ticks_msec()
 	if _state.is_empty() or _state.phase != state.phase or _state.wave != state.wave:
 		if state.phase == LanDefenseRules.Phase.Deploying:
-			tell("第 %d 波开始" % (state.wave + 1))
-		elif state.phase == LanDefenseRules.Phase.Resting:
-			tell("稍作休整，下一波即将开始")
+			if not _state.is_empty() and _state.wave == state.wave and _state.phase == LanDefenseRules.Phase.Clearing:
+				tell("可以继续进攻了")
+			else:
+				tell("第 %d 波开始" % (state.wave + 1))
+		elif state.phase == LanDefenseRules.Phase.Clearing and not _plants:
+			tell("暂时没有可投放的僵尸，等待战斗继续")
 	_state = state
 	_entities = entities
 	if _finished():
@@ -213,7 +244,7 @@ func refresh(state: Dictionary, entities: PackedInt32Array) -> void:
 	# 波次进度只显示开放阶段，不展示任何投放数字。
 	var fraction := 0.0 # 临近下一组时逐渐逼近旗帜。
 	var interval := _rules.config.waves[state.wave].unlock_seconds # 最后一组不再倒计时。
-	if state.phase in [LanDefenseRules.Phase.Resting, LanDefenseRules.Phase.Clearing]:
+	if state.phase == LanDefenseRules.Phase.Clearing:
 		fraction = 1.0
 	elif state.phase == LanDefenseRules.Phase.Deploying:
 		fraction = clampf(1.0 - state.seconds / interval, 0.0, 1.0) if interval > 0.0 else 0.5
@@ -265,7 +296,7 @@ func _select(index: int) -> void:
 			tell("阳光不足")
 			return
 		if not _plants and _remaining(id) <= 0:
-			tell("该兵种当前名额已用完")
+			tell("免费库存已用完，脑力不足")
 			return
 		_selected = -1 if not _keep_zombie_card() and _selected == index else index
 		SoundManager.play_other_SFX("tap2" if _selected == -1 else "seedlift")
@@ -523,6 +554,16 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 	draw_string(FONT, origin, value, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, pixels, color)
 
 
+## 在石牌或木牌的实际内框 [param box] 中绘制 [param value]，按真实字体度量限制 [param pixels] 字号。
+## [param color] 为阵营文字色；使用真实基线而非估算偏移，避免字形与边框相交。
+func _plaque_text(box: Rect2, value: String, pixels: int, color: Color) -> void:
+	var font_size := pixels # 在安全区内向下适配字号，尤其是三位数和中文单位。
+	while font_size > 10 and (FONT.get_height(font_size) > box.size.y or FONT.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > box.size.x):
+		font_size -= 1
+	var origin := Vector2(box.position.x, box.get_center().y - FONT.get_height(font_size) * 0.5 + FONT.get_ascent(font_size)) # 真实文字行基线。
+	draw_string(FONT, origin, value, HORIZONTAL_ALIGNMENT_CENTER, box.size.x, font_size, color)
+
+
 ## 绘制进攻方目标行。血量由角色自带的血量组件根据房间选项显示。
 func _draw_field() -> void:
 	if _plants and _field.valid_cell(_invalid_cell) and Time.get_ticks_msec() < _invalid_until:
@@ -542,9 +583,9 @@ func _draw_field() -> void:
 			draw_rect(area, GOLD, false, 2)
 
 
-## [param id] 的剩余次数同时受总名额与累计兵种上限约束。
+## [param id] 的剩余可投放次数等于免费库存与可额外购买次数之和。
 func _remaining(id: int) -> int:
-	return _rules.remaining(id, _state.wave, _state.deployed.get(id, 0), _state.quota)
+	return _rules.remaining(id, _state.wave, _state.stock_used.get(id, 0), _state.quota)
 
 
 ## 显示场地指示与必要的阶段提示，终局演出和菜单由原版控件承担。
@@ -569,11 +610,29 @@ func _draw() -> void:
 		var seconds := maxi(0, ceili(_state.seconds)) # 主机权威剩余游戏秒，倍速与暂停沿用现有规则。
 		var faction_color := GOLD if _plants else ZOMBIE_ACCENT # 阵营色只用于本地倒计时。
 		var accent := Color("#ff7770") if seconds <= 5 else faction_color # 最后五秒使用红色提醒。
-		draw_style_box(_countdown_wood, countdown)
-		_label(Rect2(countdown.position + Vector2(0, 2), Vector2(countdown.size.x, 21)), "布防倒计时" if _plants else "进攻倒计时", 16, faction_color)
-		_label(Rect2(countdown.position + Vector2(0, 24), Vector2(countdown.size.x, 39)), "%d 秒" % seconds, 32, accent)
-	elif _state.phase == LanDefenseRules.Phase.Resting:
-		_label(Rect2(803, 10, 154, 32), "休整 %d 秒" % ceili(_state.seconds), 18, INK)
+		draw_style_box(_countdown_wood if _plants else _countdown_stone, countdown)
+		_plaque_text(Rect2(countdown.position + Vector2(13, 9), Vector2(120, 19)), "布防倒计时" if _plants else "进攻倒计时", 15, faction_color)
+		_plaque_text(Rect2(countdown.position + Vector2(13, 29), Vector2(120, 27)), "%d 秒" % seconds, 24, accent)
+	elif not _plants:
+		var plaque := Rect2(809, 6, 146, 65) # 与进攻倒计时同一位置和尺寸。
+		draw_style_box(_countdown_stone, plaque)
+		var switched := clampf(float(Time.get_ticks_msec() - _brain_switch_ms) / 280.0, 0.0, 1.0) # 倒计时到读数渐显。
+		var pulse := maxf(0.0, 1.0 - float(Time.get_ticks_msec() - _brain_change_ms) / 250.0) # 每次脑力变化轻跳。
+		var color := Color(ZOMBIE_ACCENT, switched) # 仅透明度渐变，阵营紫色不变。
+		var value := str(_state.quota) # 与图标组成居中的整体。
+		var font_size := 28 + roundi(pulse) # 去除标题后增大读数，保持轻跳。
+		var value_width := FONT.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x # 数字真实测量宽度。
+		var row_width := 32.0 + 8.0 + value_width # 大脑图标、间距及读数的组合宽度。
+		var left := plaque.get_center().x - row_width * 0.5 # 整组在石牌中居中。
+		var center_y := plaque.get_center().y # 图标与读数的共同垂直中心。
+		draw_texture_rect(BRAIN_ICON, Rect2(left, center_y - 14, 32, 28), false, Color(1, 1, 1, switched))
+		_plaque_text(Rect2(left + 40, center_y - 20 - pulse, value_width + 1, 40), value, font_size, color)
+		var added_age := float(Time.get_ticks_msec() - _brain_added_ms) / 1000.0 # 波次新增资源提示的真实时间。
+		if _brain_added > 0 and added_age < 1.1:
+			var alpha := clampf((1.1 - added_age) * 3.0, 0.0, 1.0) # 末段淡出，同时保留深色描边。
+			var origin := Vector2(809, 88 - added_age * 9.0) # 数字在石牌下方轻轻上浮。
+			draw_string_outline(FONT, origin, "+%d" % _brain_added, HORIZONTAL_ALIGNMENT_CENTER, 146, 22, 4, Color(0.16, 0.10, 0.23, alpha))
+			draw_string(FONT, origin, "+%d" % _brain_added, HORIZONTAL_ALIGNMENT_CENTER, 146, 22, Color(ZOMBIE_ACCENT, alpha))
 	if _stalled or Time.get_ticks_msec() < _notice_end:
 		draw_rect(Rect2(337, 108, 392, 35), Color("#442515ee"))
 		_label(Rect2(337, 108, 392, 35), "连接不稳定，等待房主同步…" if _stalled else _notice, 18, GOLD)

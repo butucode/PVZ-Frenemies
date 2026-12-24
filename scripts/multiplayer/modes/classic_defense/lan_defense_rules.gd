@@ -2,12 +2,11 @@
 extends RefCounted
 class_name LanDefenseRules
 
-## 布防与休整期间可以种植，清场期间要等最后一只僵尸失去进攻能力。
+## 布防期间可以种植；资源耗尽时清场，清完直接进入下一波。
 enum Phase {
 	Preparing, ## 首波布防。
 	Deploying, ## 当前波可投放。
-	Clearing, ## 名额耗尽或超时，场上僵尸继续进攻。
-	Resting, ## 进入下一波前的休整。
+	Clearing, ## 没有可支付且合法的投放，场上僵尸继续进攻。
 	Finished, ## 已锁定结果。
 }
 
@@ -30,15 +29,15 @@ var _decks: Dictionary[bool, Array] = {}
 var _field: LanFrontField
 ## 当前阶段，主机在双方进入前院后开始计时。
 var phase: Phase = Phase.Preparing
-## 当前配置数组下标，休整时仍指向刚结束的波次。
+## 当前配置数组下标，从第一波开始递增。
 var wave: int = 0
 ## 阶段剩余游戏秒数，进攻时表示距离下一组解锁的时间，末波不计时。
 var seconds: float = 0.0
-## 当前波次已经过的进攻游戏秒数，布防及休整期间不推进，切波归零。
+## 当前波次已经过的进攻游戏秒数，布防期间不推进，切波归零。
 var wave_elapsed: float = 0.0
 ## 植物方本局可用阳光。
 var sun: int = 0
-## 当前及此前各波可成功投放的剩余总名额。
+## 当前及此前各波结转的共享剩余脑力。
 var quota: int = 0
 ## 植物卡编号对应的剩余冷却秒数，跨波保留。
 var plant_cd: Dictionary[int, float] = {}
@@ -46,7 +45,9 @@ var plant_cd: Dictionary[int, float] = {}
 var zombie_cd: Dictionary[int, float] = {}
 ## 已成功投放的各兵种数量，不含召唤物。
 var deployed: Dictionary[int, int] = {}
-## 按实际入场波次统计主动投放数，召唤物不占名额。
+## 已免费使用的各兵种库存次数；脑力购买不占后续波次补充库存。
+var stock_used: Dictionary[int, int] = {}
+## 按实际入场波次统计主动投放数，召唤物不扣脑力、不占独立库存。
 var used := PackedInt32Array()
 ## 是否由一方主动投降结束，用于跳过进屋、奖杯演出。
 var surrendered := false
@@ -178,14 +179,53 @@ func slots(plants: bool) -> Array[ResourceCardReference]:
 	return result
 
 
-## 计算 [param id] 在 [param current] 波时的累计可用次数，扣除 [param spent] 并受共享 [param left] 限制。
-func remaining(id: int, current: int, spent: int, left: int) -> int:
-	var capacity := 0 # 未用的受限次数随共享名额一起结转。
-	for group: int in range(current + 1): # 只计已经开放的波次。
-		var rule := config.waves[group].get_rule(id) # 未解锁的兵种没有可用次数。
+## 返回 [param id] 到 [param current] 波累计的免费库存，扣除 [param spent] 已使用的免费次数；0 表示未开放或免费库存耗尽。
+func stock_remaining(id: int, current: int, spent: int) -> int:
+	var capacity := 0 # 有限的新增库存跨波累加，不受脑力余额影响。
+	for group: int in range(current + 1): # 只累加已经开放的规则。
+		var rule := config.waves[group].get_rule(id) # 未开放的兵种没有库存。
 		if rule != null:
-			capacity += rule.capacity(config.waves[group].quota)
-	return clampi(capacity - spent, 0, left)
+			capacity += rule.max_deployments
+	return maxi(0, capacity - spent)
+
+
+## 返回 [param id] 在 [param current] 波的脑力价格；未开放时为 0。
+func brain_cost(id: int, current: int) -> int:
+	var rule := config.waves[current].get_rule(id) # 价格来自双方匹配后的同一房间配置。
+	return rule.brain_cost if rule != null else 0
+
+
+## 返回 [param id] 的当前可部署总数，结合 [param spent] 已使用免费库存与 [param left] 脑力可购买数量，不考虑冷却。
+func remaining(id: int, current: int, spent: int, left: int) -> int:
+	var cost := brain_cost(id, current) # 单次消耗。
+	if cost <= 0:
+		return 0
+	var affordable := floori(float(left) / cost) # 只允许支付完整价格。
+	var stock := stock_remaining(id, current, spent) # 自带库存与脑力购买是两种独立来源。
+	return stock + affordable
+
+
+## 是否存在有免费库存或脑力可购买的已选兵种；忽略冷却，特殊兵种仍须有实际合法目标。
+func _has_affordable_deployment() -> bool:
+	if _mode == null or not _decks.has(false):
+		return false
+	for group: int in range(wave + 1): # 以前开放的组仍可投放。
+		for card: ResourceCardReference in _decks[false][group]: # 只检查本局锁定阵容缓存，避免每帧复制资源。
+			var id := card.content_id # 独立费用与库存的兵种键。
+			if remaining(id, wave, stock_used.get(id, 0), quota) <= 0:
+				continue
+			if id == CharacterRegistry.ZombieType.Z014Bobsled:
+				for lane: int in range(_field.plant_cell_manager.row_col.x): # 雪橇只能走有效冰道。
+					if _field.can_sled(lane):
+						return true
+			elif id == CharacterRegistry.ZombieType.Z021Bungi:
+				for lane: int in range(_field.plant_cell_manager.row_col.x): # 蹦极必须有可偷取的格。
+					for column: int in range(_field.plant_cell_manager.row_col.y): # 逐格检查真实目标。
+						if _field.has_bungi_target(Vector2i(lane, column)):
+							return true
+			else:
+				return true
+	return false
 
 
 ## 双端加载完毕后将 [param field] 绑定为主机战场并启动战斗。
@@ -224,7 +264,7 @@ func _open_new_zombies(previous: int) -> void:
 		zombie_cd[rule.zombie_type] = minf(rule.opening_delay_seconds, duration)
 
 
-## 进入下一波时追加名额、保留旧兵种及存活角色，按新倍率换算剩余冷却。
+## 进入下一波时追加脑力、保留旧兵种及存活角色，按新倍率换算剩余冷却。
 func _unlock() -> void:
 	var previous := wave # 切波前的波次索引。
 	var elapsed := wave_elapsed # 切波前的进攻时长。
@@ -237,7 +277,7 @@ func _unlock() -> void:
 	phase = Phase.Deploying
 
 
-## 推进 [param delta] 游戏秒，提前投完并清场可缩短等待，第三波不限时。
+## 推进 [param delta] 游戏秒，提前投完并清场立即进入下一波，第三波不限时。
 func advance(delta: float) -> void:
 	if phase == Phase.Finished:
 		return
@@ -255,22 +295,21 @@ func advance(delta: float) -> void:
 			seconds = config.waves[0].unlock_seconds
 			_open_new_zombies(-1)
 		return
-	if phase == Phase.Resting:
-		if seconds <= 0.0:
-			_unlock()
-		return
-	var last := wave + 1 == config.waves.size() # 最后一组开放后只看名额和存活数。
+	var last := wave + 1 == config.waves.size() # 最后一组开放后只看可投放性和存活数。
 	if not last and config.waves[wave].unlock_seconds > 0.0 and seconds <= 0.0:
 		_unlock()
 		return
-	if quota == 0:
+	if not _has_affordable_deployment():
 		phase = Phase.Clearing
 		if _field.zombie_manager.curr_zombie_num == 0:
 			if last:
 				_finish(BattleModeBase.Faction.Plant)
 			else:
-				phase = Phase.Resting
-				seconds = minf(seconds, config.intermission_seconds) if seconds > 0.0 else config.intermission_seconds
+				# 提前耗尽可部署资源且清场时立即解锁，无人为停顿。
+				_unlock()
+	elif phase == Phase.Clearing:
+		# 已有僵尸可能制造新冰道，重新有合法目标时允许继续消耗脑力。
+		phase = Phase.Deploying
 
 
 ## 从连接身份 [param player_id] 判定投降方，不允许无关玩家或终局重复改判。
@@ -366,27 +405,34 @@ func collect_coin(player_id: int, coin: Coin) -> String:
 	return ""
 
 
-## 按本波规则向 [param lane] 投放 [param id]，[param column] 供格目标兵种使用；只有生成成功才扣除名额和次数。
+## 按本波规则向 [param lane] 投放 [param id]，[param column] 供格目标兵种使用；成功后优先扣免费库存，否则扣脑力，并记录一次投放。
 func _deploy(id: CharacterRegistry.ZombieType, lane: int, column: int = -1) -> String:
-	if phase != Phase.Deploying or quota <= 0:
+	if phase != Phase.Deploying:
 		return "当前不能投放"
 	# 规则和计数均由房主保存，客户端只发送投放意图。
-	var rule := config.waves[wave].get_rule(id)
-	var count: int = deployed.get(id, 0) # 整局已投放该兵种的次数。
-	if rule == null or remaining(id, wave, count, quota) == 0:
-		return "该兵种当前名额已用完"
+	var rule := config.waves[wave].get_rule(id) # 当前波次的投放规则。
+	if rule == null:
+		return "该兵种尚未解锁"
+	var count: int = deployed.get(id, 0) # 整局已投放该兵种的次数，包含免费和付费。
+	var spent: int = stock_used.get(id, 0) # 只累计已使用的免费库存。
+	var free := stock_remaining(id, wave, spent) > 0 # 自带库存优先使用，不需要脑力。
+	if not free and quota < rule.brain_cost:
+		return "脑力不足"
 	if zombie_cd.get(id, 0.0) > 0.0:
 		return "僵尸正在冷却"
 	if not config.zombie_selectable(id):
 		return "该兵种不适用当前地图"
 	if not _field.deploy(id, lane, column):
 		return "该位置无法投放"
-	quota -= 1
+	if free:
+		stock_used[id] = spent + 1
+	else:
+		quota -= rule.brain_cost
 	used[wave] += 1
 	deployed[id] = count + 1
 	zombie_cd[id] = zombie_cooldown_duration(id, wave, wave_elapsed)
-	# 最后一个名额在本次可靠回执里就应显示为清场，不能再出现一帧可投放。
-	if quota == 0:
+	# 没有可免费投放或购买的合法兵种时，本次可靠回执立即进入清场。
+	if not _has_affordable_deployment():
 		advance(0.0)
 	return ""
 
@@ -415,7 +461,7 @@ func snapshot() -> Dictionary:
 	return {
 		"plant_costs": costs, "coins": _field.match_coins,
 		"phase": phase, "wave": wave, "seconds": seconds, "wave_elapsed": wave_elapsed, "quota": quota, "sun": sun,
-		"plants": plant_cd.duplicate(), "zombies": zombie_cd.duplicate(), "deployed": deployed.duplicate(),
+		"plants": plant_cd.duplicate(), "zombies": zombie_cd.duplicate(), "deployed": deployed.duplicate(), "stock_used": stock_used.duplicate(),
 		"used": used.duplicate(), "surrendered": surrendered, "alive": _field.zombie_manager.curr_zombie_num,
 		"winner": winner,
 	}

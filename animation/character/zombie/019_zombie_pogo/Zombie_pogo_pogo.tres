@@ -1580,7 +1580,7 @@ tracks/129/keys = {
 }
 tracks/130/type = "value"
 tracks/130/imported = false
-tracks/130/enabled = true
+tracks/130/enabled = false
 tracks/130/path = NodePath("Body/BodyCorrect:position")
 tracks/130/interp = 1
 tracks/130/loop_wrap = true
@@ -1592,7 +1592,7 @@ tracks/130/keys = {
 }
 tracks/131/type = "method"
 tracks/131/imported = false
-tracks/131/enabled = true
+tracks/131/enabled = false
 tracks/131/path = NodePath(".")
 tracks/131/interp = 1
 tracks/131/loop_wrap = true

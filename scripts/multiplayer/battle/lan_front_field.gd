@@ -62,7 +62,10 @@ func _ready() -> void:
 	zombie_manager.init_manager()
 	for row: ZombieRow in zombie_manager.all_zombie_rows: # 同时捕获技能产生的小鬼。
 		row.child_entered_tree.connect(_watch_zombie)
+	# 静态场地快照使用原位小推车；尚无战斗帧供客机同步开场滑入的临时坐标。
+	game_item_manager.gim_lawn_mover.set_meta(&"lan_initial_mowers_static", true)
 	game_item_manager.init_manager()
+	game_item_manager.gim_lawn_mover.remove_meta(&"lan_initial_mowers_static")
 
 
 ## 双方加载完毕后由主机启动一次正常攻击、移动和天降阳光。

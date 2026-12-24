@@ -20,6 +20,11 @@ class_name BattleModeConfig
 @abstract func get_room_rules() -> PackedByteArray
 
 
+## 返回此模式的本地玩法说明；空字典表示尚无说明。不参与规则握手，子类按需要覆盖。
+func get_rulebook() -> Dictionary:
+	return {}
+
+
 ## 返回配置中的全部问题；空数组表示可以创建对局。子类应保留公共检查。
 func validate() -> PackedStringArray:
 	# 收集可在创建房间前一次展示的配置错误。

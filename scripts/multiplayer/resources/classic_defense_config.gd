@@ -24,12 +24,43 @@ const WAVE_COUNT: int = 3
 @export_group("进攻节奏")
 ## 开局植物可以布防、僵尸尚不能投放的游戏秒数，0 表示直接开放首波。
 @export_range(0.0, 300.0, 1.0, "or_greater") var preparation_seconds: float = 15.0
-## 前两波提前清场后最多休整的游戏秒数，若自动解锁更早则以解锁时间为准。
-@export_range(0.0, 300.0, 1.0, "or_greater") var intermission_seconds: float = 10.0
 ## 按进攻顺序排列的三波配置，下标 0 对应第一波。
 @export var waves: Array[DefenseWaveConfig] = []
 ## 暂停时由房主随机抽取并发送短句，空列表使用默认提醒。文案不影响规则握手。
 @export var reminders := PackedStringArray()
+
+
+## 返回经典攻防战面向新手的玩法说明。只动态插入玩家需要的当前规则数值。
+func get_rulebook() -> Dictionary:
+	if waves.size() < 2 or waves[0] == null or waves[1] == null:
+		return {} # 不完整配置不展示误导性的玩法说明。
+	var mower := "每条路尽头的小推车只能救场一次。" if lawn_mowers else "" # 反映本局是否有小推车。
+	var first := _wave_time_text(waves[0].unlock_seconds) # 第一波的自动解锁时限。
+	var second := _wave_time_text(waves[1].unlock_seconds) # 第二波的自动解锁时限。
+	return {
+		"title": display_name + " · 玩法说明",
+		"intro": "两人准备好后，随机分为植物方和僵尸方。植物守屋，僵尸分三波进攻。",
+		"roles": [
+			{"title": "植物方 · 守住房子", "color": Color("#416121"),
+				"body": "开局选好最多%d张植物卡，有%d点阳光和%d秒布防时间。\n点击阳光收集，再选植物卡，点击草坪上的格子种下。向日葵能产阳光，豌豆射手能打同一路的僵尸。\n%s" % [plant_slots, starting_sun, roundi(preparation_seconds), mower],
+				"win": "守到第三波。等对手再也派不出僵尸，并消灭场上全部僵尸，你就赢了。"},
+			{"title": "僵尸方 · 闯进房子", "color": Color("#584278"),
+				"body": "开局一次选好三波要用的僵尸，后两组随波次解锁。等植物方布防结束，选一张僵尸卡，点击想进攻的那一路。\n卡上的 ×N 是这种僵尸还能免费派出的数量，用完后才会按卡底的价格扣脑力。每波都有新补给，没用完的免费次数和脑力都能留到下一波。",
+				"win": "不论第几波，只要一只僵尸从任意一路闯进房子，你就立刻获胜。"},
+		],
+		"flow": "前两波分别最多%s、%s；无兵可派且场上清空时也会提前进入下一波。第三波不限时。" % [first, second],
+	}
+
+
+## 将 [param seconds] 的游戏秒转换为玩家容易理解的波次时间。
+func _wave_time_text(seconds: float) -> String:
+	var minutes := floori(seconds / 60.0) # 整分钟部分。
+	var rest := roundi(seconds) % 60 # 不满一分钟的剩余秒数。
+	if minutes == 0:
+		return "%d秒" % rest if rest > 0 else "不限时"
+	return "%d分钟" % minutes if rest == 0 else "%d分%d秒" % [minutes, rest]
+
+
 
 
 ## 返回兵种 [param id] 首次开放的零基组号，未配置时返回 -1。
@@ -126,7 +157,7 @@ func get_battle_scene_path() -> String:
 func get_room_rules() -> PackedByteArray:
 	# 双方共同使用的防守设置与进攻节奏。
 	var rules := [starting_sun, lawn_mowers, plant_slots, plant_pool, allow_imitater,
-			preparation_seconds, intermission_seconds]
+			preparation_seconds]
 	var plant_overrides := [] # 按相同候选顺序写入真实的独立费用与冷却覆盖。
 	for id: int in plant_pool:
 		plant_overrides.append([id, plant_base_cost(id), plant_base_cooldown(id)])
@@ -137,7 +168,7 @@ func get_room_rules() -> PackedByteArray:
 		var pool := []
 		# 同一兵种跨波出现时分别写入各波参数。
 		for rule: ZombieDeploymentRule in wave.candidates:
-			pool.append([rule.zombie_type, rule.cooldown_seconds, rule.opening_delay_seconds, rule.max_deployments])
+			pool.append([rule.zombie_type, rule.cooldown_seconds, rule.opening_delay_seconds, rule.max_deployments, rule.brain_cost])
 		rules.append([wave.quota, wave.card_slots, wave.unlock_seconds, wave.cooldown_start_multiplier,
 				wave.cooldown_end_multiplier, wave.cooldown_ramp_seconds, pool])
 	return var_to_bytes(rules)
@@ -168,9 +199,8 @@ func validate() -> PackedStringArray:
 	for id: int in plant_cooldown_overrides: # 冷却必须是非负有限游戏秒。
 		if not plant_pool.has(id) or not is_finite(plant_cooldown_overrides[id]) or plant_cooldown_overrides[id] < 0:
 			errors.append("植物编号 %d 的联机冷却覆盖无效。" % id)
-	if not is_finite(preparation_seconds) or preparation_seconds < 0.0 \
-			or not is_finite(intermission_seconds) or intermission_seconds < 0.0:
-		errors.append("布防和休整时间必须为非负有限秒数。")
+	if not is_finite(preparation_seconds) or preparation_seconds < 0.0:
+		errors.append("布防时间必须为非负有限秒数。")
 	if waves.size() != WAVE_COUNT:
 		errors.append("经典攻防战需要配置三波进攻。")
 	# 波次按资源中的顺序编号，错误提示使用从 1 开始的显示编号。
@@ -184,12 +214,12 @@ func validate() -> PackedStringArray:
 		for message: String in wave.validate():
 			errors.append("第 %d 波：%s" % [index + 1, message])
 		# 水路专属卡仍显示为不适用，但绝不能贡献到合法可投放容量。
-		var available := 0 # 仅统计无需额外场地前置条件的实际候选容量。
+		var available := false # 至少有一个不依赖额外场地条件的候选可投放。
 		for rule: ZombieDeploymentRule in wave.candidates:
 			if rule != null and zombie_selectable(rule.zombie_type) and rule.zombie_type not in [14, 21]:
-				available += rule.capacity(wave.quota)
-		if available < wave.quota:
-			errors.append("第 %d 波：合法候选兵种的次数不足。" % (index + 1))
+				available = available or rule.has_deployment(wave.quota)
+		if not available:
+			errors.append("第 %d 波：没有稳定可投放的合法候选兵种。" % (index + 1))
 	return errors
 
 

@@ -1,87 +1,88 @@
-# 🌱 GodotPVZ-Dream：基于 Godot 的 PVZ 复刻
-从95版、植物娘、胆小菇之梦，到杂交版、融合版等众多精彩的改版与同人作品，相信许多玩家都曾萌生过属于自己的创意与幻想。
+# 🌱 植物大战僵尸：冤家路窄（PVZ-Frenemies）
 
-本项目当前工程配置标记为 [Godot 4.7](https://godotengine.org/zh-cn/)，支持版本范围以实际运行验证为准。项目致力于对原版《植物大战僵尸》进行高质量复刻（完美还原），目前已基本实现原版主体内容。
+> 友谊的小推车，说开就开。
 
-欢迎各位大佬在本开源项目基础上，完成属于自己的 PVZ 同人改版之梦！
+以前，我们守在草坪上，抵挡一波又一波由电脑操控的僵尸。
 
+这一次，站在对面的是你的朋友。你负责种植物，他负责派僵尸；谁的战术更胜一筹，就由这场对决来决定。
 
-**考虑到版权问题，将原版相关资源文件删除。**
+本项目基于 **GodotPVZ-Dream** 进行二次开发，使用 [Godot 4.7](https://godotengine.org/zh-cn/) 制作，以《植物大战僵尸》的经典玩法为基础，主打好友间的局域网双人对战，同时保留原项目的单机玩法。
 
+原项目介绍、开发教程与参考资料均保留在 [上游 README](./README.upstream.md) 中。
 
-有对本项目感兴趣的大佬，欢迎大家进qq群 (1046565016) 交流
+## 🎮 游戏玩法
 
-## 项目展示
-### 项目视频介绍
-[开源！使用Godot实现对原版PVZ的完美复刻 (https://www.bilibili.com/video/BV1FKNJzUEpp/)](https://www.bilibili.com/video/BV1FKNJzUEpp/)
-请观看该合集最新的展示视频
-### 主游戏界面
-![主游戏界面](readme_show/main_game.png)
-### 开始菜单界面
-![开始菜单界面](readme_show/run_start_menu.png)
-### 自定义关卡
-- 自定义关卡使用在游戏根目录下"level_game_para"文件夹中的游戏参数文件。
-- 游戏参数文件为"ResourceLevelData"类型的资源文件
-- 具体查看脚本文件"res://scripts/resources/level/level_data.gd"
+### 经典攻防战
 
-## 游戏开发相关
-[基于本项目开发pvz同人改版必看内容（./docs/开发相关.md）](./docs/开发相关.md)
+一位玩家扮演植物方，另一位玩家扮演僵尸方。植物方利用阳光种植植物、布置防线；僵尸方自主搭配兵种，并选择进攻路线和投放时机。
 
-### 插件
-#### [anim_player_refactor](https://github.com/poohcom1/godot-animation-player-refactor)
-一个 Godot 插件，用于重构 AnimationPlayer 的动画。
-[插件使用教程](https://www.bilibili.com/video/BV1GxXWYZExH?spm_id_from=333.788.videopod.sections&vd_source=1005534986b111b7c1911fe1c36ac835)
+- **自由选卡：** 双方独立选择阵容，僵尸兵种分波次解锁。
+- **三波攻势：** 在不同阶段展开进攻，最后一波进入决战。
+- **好友联机：** 创建或加入局域网房间，双方准备后随机分配阵营。
+- **胜负与再战：** 守住全部进攻或突破防线后结算，双方确认即可再来一局。
+- **灵活的房间设置：** 支持对局倍速和血量显示等选项；中途有事还能无限时暂停，等处理完再继续。
 
-当前项目内的插件已支持英文 `Animation` 和中文 `动画` 菜单。
+当前已完成 **经典攻防战（白天前院）**，其他对战模式仍在规划和开发中。
 
-### [R2Ga_PVZ](https://github.com/hsk-dream/PVZ_reanim2godot_animation)
-将植物大战僵尸的动画文件转换为Godot游戏引擎所支持的动画格式。[使用教程](https://www.bilibili.com/video/BV1XBKwzdELA/)
-forked from [PVZ_reanim2godot_animation](https://github.com/HYTommm/PVZ_reanim2godot_animation)
+## 📸 项目展示
 
+### 模式选择
 
+![模式选择](readme_show/frenemies/modes.jpg)
 
-### PVZ相关参考资料
-- [［PVZ解包］一代PVZ植物大战僵尸PAK文件解包教程(https://www.bilibili.com/video/BV1JQ4y1k7KS/)](https://www.bilibili.com/video/BV1JQ4y1k7KS/)
+### 僵尸方选卡
 
-- [Godot4.3——植物大战僵尸：游戏制作教程（已完结） (https://www.bilibili.com/video/BV1AdBtY9Ec5/)](https://www.bilibili.com/video/BV1AdBtY9Ec5/)
+![僵尸方选卡](readme_show/frenemies/zombie-select.jpg)
 
-- [R2Ga转换器v3.1发布！ (https://www.bilibili.com/video/BV1s3ZbY3E9L/)](https://www.bilibili.com/video/BV1s3ZbY3E9L/)
+### 对战画面
 
-- [PVZ wiki（https://wiki.pvz1.com/doku.php?id=home）](https://wiki.pvz1.com/doku.php?id=home)
+| 植物方 · 布置防线 | 僵尸方 · 组织进攻 |
+| :---: | :---: |
+| ![植物方战斗](readme_show/frenemies/plant-battle.jpg) | ![僵尸方战斗](readme_show/frenemies/zombie-battle.jpg) |
+
+### 胜负结算
+
+![胜负结算](readme_show/frenemies/result.jpg)
+
+以上为本机双实例运行的游戏演示截图。
+
+## 🚀 快速开始
+
+1. 安装与当前工程匹配的 **Godot 4.7**。
+2. 获取项目源代码，并在本地准备自己有权使用的必要游戏资源（`assets/`）。考虑到版权问题，仓库不提供原作的美术和音频资源，仅有代码的仓库无法直接完整运行。
+3. 在 Godot 项目管理器中导入根目录下的 `project.godot`，等待资源导入完成，运行项目。
+4. 在游戏主菜单进入「局域网对战」。
+
+**同机双开：** 打开两个同版本的游戏实例，房主选择 `127.0.0.1`，另一端输入相同地址和端口加入房间。
+
+**两台电脑联机：** 确保双方在同一个局域网内，使用同版本的游戏和相同端口（默认 UDP `24567`）。房主创建房间，另一端输入房主的局域网 IPv4 地址加入。
+
+详细操作与开发说明请查看 [双人对战开发说明](./docs/双人对战开发说明.md)。目前已完成本机双实例联机验收，物理双机与真人对战平衡仍待进一步测试。
 
 ## 📜 许可协议：Custom Non-Commercial License
 
-本项目为《植物大战僵尸》复刻的学习作品，仅供个人学习与研究使用。
-原作《植物大战僵尸》的游戏名称、角色、音乐、图像等内容的版权归 **PopCap Games** 及其母公司 **Electronic Arts（EA）** 所有，
-本项目不用于任何商业目的，也不构成对原作版权的挑战或侵犯。
+本项目为《植物大战僵尸》的非官方同人二次开发作品，仅供个人学习、研究与非营利同人创作使用。
 
-本项目采用自定义非商用许可协议，**禁止任何形式的商业用途**，其余条款与 MIT 协议一致，简要如下：
+原作《植物大战僵尸》的游戏名称、角色、音乐、图像等相关权利归其各自权利人所有。本项目与 **PopCap Games** 及 **Electronic Arts（EA）** 无官方关联，亦未获得其官方背书。
+
+本项目延续原项目的自定义非商用许可协议，保留原有版权声明及许可条款。
 
 ### ✅ 允许
 
 - 个人学习与研究；
 - 学术研究与教学用途；
-- 《植物大战僵尸》相关的非营利改编、同人创作。
+- 非营利的同人创作与改编。
 
 ### ❌ 禁止
 
-- 商业公司或组织内部使用；
-- 将本项目作为产品或服务的一部分进行销售、收费分发或在线提供；
-- 用于 SaaS、API 服务、BaaS 等直接或间接商业用途。
+- 任何形式的商业使用（包括商业公司或组织内部使用）；
+- 销售、收费分发或以其他形式商业化本项目及衍生作品；
+- 用于 SaaS、API 或其他商业服务。
 
----
-
-🔗 完整许可条款请查看 [LICENSE 文件](./LICENSE)
-
+完整许可条款请查阅 [LICENSE](./LICENSE)。该许可并不授予对原作素材的使用或分发权利。
 
 ## 🙌 致谢
-致敬《植物大战僵尸》原作团队（PopCap & EA）
 
-### 项目贡献
-- 植物图鉴初稿整理：[多003_](https://space.bilibili.com/472181151)
-- 宽屏（16:9）的部分素材使用[豆包ai](https://www.doubao.com/chat)生成,感谢ai
-
-### 参考项目
-- 樱桃炸弹爆炸动画粒子特效: [HYTommm](https://space.bilibili.com/3493140163988287)开源项目[Godot-PVZ](https://github.com/HYTommm/Godot-PVZ)
-- 信号总线,随机选择器: [玩物不丧志的老李](https://space.bilibili.com/8618918)开源项目[godot_core_system](https://github.com/LiGameAcademy/godot_core_system)
-- 种子雨雨幕：[简单的小雨氛围：shader写的雾、粒子做的雨和水花 | godot4教程](https://www.bilibili.com/video/BV15ibAz4EZi)
+- **PopCap Games & Electronic Arts（EA）**：感谢《植物大战僵尸》原作团队带来的经典回忆。
+- **hsk-dream**：感谢 GodotPVZ-Dream 原项目作者和所有贡献者，为同人创作提供了如此出色的基础。完整贡献与参考项目见 [上游 README](./README.upstream.md)。
+- **OpenAI Codex**：感谢一路陪伴开发，把那些曾经只存在于脑海里的玩法，变成了真正可以和朋友一起玩的游戏。

@@ -14,7 +14,9 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 [application]
 
-config/name="GodotPVZ-Dream"
+config/name="植物大战僵尸：冤家路窄"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/PVZ-Frenemies"
 run/main_scene="uid://dc1xvxus2co66"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="uid://dxvlqvahfmjaa"
@@ -38,7 +40,7 @@ window/stretch/mode="canvas_items"
 
 [dotnet]
 
-project/assembly_name="GodotPVZ2025"
+project/assembly_name="PVZFrenemies"
 
 [editor]
 

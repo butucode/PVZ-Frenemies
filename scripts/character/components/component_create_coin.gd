@@ -22,9 +22,16 @@ func _ready() -> void:
 	create_interval = randf_range(create_time_range_first.x, create_time_range_first.y)
 	create_coin_timer.base_wait_time = create_interval
 	owner_update_speed(GlobalUtils.get_dic_product(owner.influence_speed_factors))
-	if not get_tree().current_scene is MainGameManager:
-		return
-	create_coin_timer.start_scaled()
+	# 联机主机的真实战场嵌套在大厅下，不能用 current_scene 判断是否为战斗。
+	# 客机镜像和图鉴展示角色不生产金币，避免重复或写入单机银行。
+	if _is_battle_plant() and is_enabling:
+		create_coin_timer.start_scaled()
+
+
+## 只允许当前真实战场中的正常出战植物生产金币。
+func _is_battle_plant() -> bool:
+	return is_instance_valid(Global.main_game) and Global.main_game.is_ancestor_of(self) \
+			and owner is Plant000Base and owner.character_init_type == Character000Base.E_CharacterInitType.IsNorm
 
 
 func _on_create_coin_timer_timeout() -> void:
@@ -47,7 +54,7 @@ func drop_coin():
 func enable_component(is_enable_factor:E_IsEnableFactor):
 	super(is_enable_factor)
 	# 其他禁用因素尚未解除时，不能因一次 enable 调用重新启动生产。
-	if is_enabling:
+	if is_enabling and _is_battle_plant():
 		create_coin_timer.start_scaled()
 
 ## 禁用组件

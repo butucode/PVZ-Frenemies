@@ -85,7 +85,9 @@ func create_lawn_mover(lane:int, lawn_mover_type:E_LawnMoverType, global_pos:Vec
 	## 由于在ready中会检测屋顶，使用全局位置，因此在add_child之前修改其局部位置
 	new_lawn_mover.position = global_pos - lawn_movers.global_position
 	lawn_movers.add_child(new_lawn_mover)
-	lawn_mover_appear(new_lawn_mover)
+	# 联机仅在初始化期间标记静态快照；单机和后续补车仍播放原版滑入动画。
+	if not has_meta(&"lan_initial_mowers_static"):
+		lawn_mover_appear(new_lawn_mover)
 	return new_lawn_mover
 
 ## 小推车出现动画。[param lawn_mover] 为新生成的车，动画随该车销毁自动取消。

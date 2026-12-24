@@ -12,6 +12,10 @@ signal again
 const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
 ## 联机弹窗标题、正文及胜负标题的字体分工。
 const TYPOGRAPHY := preload("res://scripts/multiplayer/ui/lan_dialog_typography.gd")
+## 植物木框与僵尸石框共享原版按钮交互。
+const SKIN := preload("res://scripts/multiplayer/ui/lan_faction_dialog.gd")
+## 两种阵营完整窗口使用一致的逻辑尺寸与留白。
+const DIALOG_SIZE := Vector2(480, 460)
 
 ## 与种植、投放等卡片操作分开的菜单请求编号。
 enum Request { Pause = 10, Resume, Urge, Surrender }
@@ -54,11 +58,11 @@ func _bind(button: BaseButton, callback: Callable) -> void:
 		button.pressed.disconnect(link.callable)
 	button.pressed.connect(callback)
 	button.focus_mode = FOCUS_NONE
-	CAPTION.apply_style(button, 32 if button == primary else 22)
+	CAPTION.apply_style(button, 32 if button == primary else (22 if button == opener else 24))
 
 
-## 将 [param field] 当前局的入口和窗口移动到联机层，原场景资源不受影响。
-func setup(field: LanFrontField) -> void:
+## 将 [param field] 当前局的入口和窗口移动到联机层，[param plants] 决定木框或石框，原场景资源不受影响。
+func setup(field: LanFrontField, plants: bool) -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	var ui := field.get_node("CanvasLayerUI/All_UI") # 仅使用本局原生节点。
@@ -66,6 +70,9 @@ func setup(field: LanFrontField) -> void:
 	opener = ui.get_node("MainGameMenuButton")
 	dialog = ui.get_node("MainGameMenuOptionDialog")
 	opener.reparent(self, false)
+	SKIN.skin_button(opener, plants)
+	opener.set_anchors_and_offsets_preset(PRESET_TOP_LEFT)
+	opener.size = Vector2(104, 42)
 	opener.position = Vector2(size.x - 104, 0)
 	opener.show()
 	_bind(opener, toggle)
@@ -74,15 +81,38 @@ func setup(field: LanFrontField) -> void:
 	shade.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	shade.color = Color(0, 0, 0, 0.46)
 	dialog.reparent(self, false)
+	dialog.set_anchors_and_offsets_preset(PRESET_TOP_LEFT)
+	dialog.custom_minimum_size = Vector2.ZERO
+	dialog.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	dialog.stretch_mode = TextureRect.STRETCH_SCALE
+	dialog.texture = SKIN.board(plants)
+	dialog.size = DIALOG_SIZE
 	dialog.position = (size - dialog.size) * 0.5
 	_origin = dialog.position
 	sliders = dialog.get_node("Option/VBoxContainer")
 	sliders.get_node("TimeScale").hide()
+	for path: String in ["Music/Label", "SoundEffect/Label"]: # 保留原滑轨和信号，替换低对比度石色文字。
+		var caption: Label = sliders.get_node(path)
+		caption.add_theme_font_override("font", TYPOGRAPHY.body_font())
+		caption.add_theme_font_size_override("font_size", 20)
+		caption.add_theme_color_override("font_color", Color("#fff0ce"))
+		caption.add_theme_color_override("font_outline_color", Color("#32261d"))
+		caption.add_theme_constant_override("outline_size", 2)
 	dialog.get_node("Option/Button1").hide()
 	dialog.get_node("Option/Button4").hide()
 	pause_button = dialog.get_node("Option/Button2")
 	secondary = dialog.get_node("Option/Button3")
 	primary = dialog.get_node("Return")
+	# 将原生控件移动到装饰框内，保留现有音量信号与联机动作。
+	sliders.reparent(dialog, false)
+	sliders.set_anchors_and_offsets_preset(PRESET_TOP_LEFT)
+	sliders.position = Vector2(130, 179)
+	sliders.size = Vector2(220, 70)
+	pause_button.reparent(dialog, false)
+	secondary.reparent(dialog, false)
+	for button: BaseButton in [pause_button, secondary, primary]: # 均沿用原本的基础按钮类型。
+		SKIN.skin_button(button, plants)
+		button.set_anchors_and_offsets_preset(PRESET_TOP_LEFT)
 	pause_button.get_node("Label").text = "申请暂停"
 	_bind(pause_button, _pause)
 	_bind(secondary, _secondary)
@@ -102,8 +132,8 @@ func setup(field: LanFrontField) -> void:
 		label.add_theme_font_size_override("font_size", 29 if label == title else 20)
 		label.add_theme_color_override("font_color", Color("#ffdd80") if label == title else Color("#fff0ce"))
 		label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
-		label.position = Vector2(80, 120 if label == title else 184)
-		label.size = Vector2(252, 62 if label == title else 98)
+		label.position = Vector2(71, 128 if label == title else 191)
+		label.size = Vector2(338, 58 if label == title else 102)
 	_pause_cue = AudioStreamPlayer.new()
 	_pause_cue.process_mode = Node.PROCESS_MODE_ALWAYS
 	_pause_cue.bus = AudioServer.get_bus_name(SoundManager.Bus.SFX)
@@ -111,6 +141,29 @@ func setup(field: LanFrontField) -> void:
 	_pause_cue.max_polyphony = 6 # 连点可重叠播放，超过声部上限只替换最早声部而不丢弃新点击。
 	add_child(_pause_cue)
 	_show_page(Page.Closed)
+
+
+## 将 [param button] 设置为新框内的 [param rect]，重置单机复用按钮的按压基准，避免换页后回到旧位置。
+func _place_button(button: BaseButton, rect: Rect2) -> void:
+	if button is PVZButtonBase or button.get_script() == preload("res://scripts/ui/PVZ_button_base.gd"):
+		if button.current_tween != null:
+			button.current_tween.kill()
+		button.original_pos = rect.position
+	button.position = rect.position
+	button.size = rect.size
+
+
+## 由 [param current] 决定底部操作区布局：菜单上下两行，暂停单按钮，其余左右双按钮。
+func _layout_page(current: Page) -> void:
+	if current == Page.Options:
+		_place_button(pause_button, Rect2(48, 314, 184, 57))
+		_place_button(secondary, Rect2(248, 314, 184, 57))
+		_place_button(primary, Rect2(95, 372, 290, 60))
+	elif current == Page.Paused:
+		_place_button(primary, Rect2(100, 350, 280, 67))
+	else:
+		_place_button(secondary, Rect2(48, 343, 184, 67))
+		_place_button(primary, Rect2(248, 343, 184, 67))
 
 
 ## 设置窗口 [param next]，离开暂停页后清除抖动偏移和临时消息。
@@ -124,8 +177,21 @@ func _show_page(next: Page) -> void:
 	dialog.visible = shade.visible
 	sliders.visible = page == Page.Options
 	pause_button.visible = sliders.visible
-	title.visible = not sliders.visible
-	detail.visible = title.visible
+	title.visible = shade.visible
+	detail.visible = shade.visible and not sliders.visible
+	title.position = Vector2(71, 133 if page == Page.Options else 144)
+	title.size = Vector2(338, 42 if page == Page.Options else 58)
+	title.text = "菜单" if page == Page.Options else ""
+	title.add_theme_font_override("font", TYPOGRAPHY.TITLE)
+	title.add_theme_font_size_override("font_size", 29)
+	title.add_theme_constant_override("outline_size", 5)
+	title.add_theme_color_override("font_color", Color("#ffdd80"))
+	title.add_theme_color_override("font_outline_color", Color("#221e32"))
+	detail.position = Vector2(60, 199)
+	detail.size = Vector2(360, 100)
+	detail.add_theme_font_size_override("font_size", 19)
+	_layout_page(page)
+	primary.get_node("Label").add_theme_font_size_override("font_size", 28 if page in [Page.Confirm, Page.Result] else 32)
 	secondary.visible = page != Page.Paused
 	secondary.get_node("Label").text = "离开房间" if page == Page.Result else ("确认投降" if page == Page.Confirm else "投降")
 	primary.get_node("Label").text = "取消" if page == Page.Confirm else "返回游戏"
@@ -216,26 +282,27 @@ func nudge(line: String) -> void:
 func result(won: bool, reason: String, report: String = "") -> void:
 	_show_page(Page.Result)
 	title.text = "你赢了" if won else "你输了"
-	title.position = Vector2(68, 119)
-	title.size = Vector2(276, 86)
+	title.position = Vector2(70, 123)
+	title.size = Vector2(340, 76)
 	title.add_theme_font_override("font", TYPOGRAPHY.result_font()) # 华文琥珀只用于胜负大标题。
 	title.add_theme_font_size_override("font_size", 52)
 	title.add_theme_constant_override("outline_size", 6) # 粗圆字形无需过厚描边。
 	title.add_theme_color_override("font_color", Color("#ffe463") if won else Color("#ff8275"))
 	title.add_theme_color_override("font_outline_color", Color("#5b360e") if won else Color("#570d21"))
-	detail.position.y = 201
+	detail.position = Vector2(70, 198)
+	detail.size = Vector2(340, 96)
 	if won:
 		for side: int in [-1, 1]: # 复用奖杯演出的星光，点缀胜利标题两侧。
 			var star := Sprite2D.new() # 仅在结算后创建，随本局窗口销毁。
 			star.texture = preload("res://assets/image/ui/ui_trophy/AwardRays_star.png")
 			star.modulate = Color("#ffe885")
 			star.scale = Vector2(0.58, 0.58)
-			star.position = Vector2(206 + side * 118, 160)
+			star.position = Vector2(240 + side * 118, 161)
 			dialog.add_child(star)
 	detail.text = reason
 	if not report.is_empty():
-		detail.position = Vector2(64, 195)
-		detail.size = Vector2(284, 106)
+		detail.position = Vector2(59, 198)
+		detail.size = Vector2(362, 106)
 		detail.add_theme_font_size_override("font_size", 17)
 		detail.text = reason + "\n" + report
 	votes(false, false)

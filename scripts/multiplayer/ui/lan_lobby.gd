@@ -47,6 +47,12 @@ var _battle: Node
 @onready var _options: Button = $Board/Options
 ## 房主席位上方的玩法按钮，仅在已建房且尚未准备时可以打开。
 @onready var _mode_button: Button = $Board/ModeButton
+## 双方等待区都可查看的玩法说明入口。
+@onready var _rules_button: Button = $Board/RulesButton
+## 本地说明层，使用模式配置提供的说明数据。
+const RULEBOOK := preload("res://scripts/multiplayer/ui/lan_mode_rulebook.gd")
+## 规则说明不更改当前大厅或海报页的可见状态。
+var _rulebook: RULEBOOK
 ## 复用原版纸面和石框的独立模式选择页。
 const MODE_PICKER := preload("res://scripts/multiplayer/ui/lan_mode_picker.gd")
 ## 选择页由本地房主控制，不接管网络和阵营。
@@ -69,6 +75,8 @@ const LEAVE_DIALOG := preload("res://scenes/ui/dialog_confirm.tscn")
 const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
 ## 联机弹窗的统一标题、正文与胜负字体资源。
 const TYPOGRAPHY := preload("res://scripts/multiplayer/ui/lan_dialog_typography.gd")
+## 揭晓与战斗窗口使用同一阵营皮肤。
+const SKIN := preload("res://scripts/multiplayer/ui/lan_faction_dialog.gd")
 ## 高于角色揭晓和战斗 HUD 的本地退出确认层。
 var _leave_confirm: Control
 ## 记录弹窗创建时的房间状态，避免迟到确认作用于新房间或新对局。
@@ -81,7 +89,7 @@ func _ready() -> void:
 	# 创建/加入均为首页的并列主操作，其余非破坏性入口维持普通配色。
 	for button: Button in [_host, _join]:
 		CAPTION.set_role(button, CAPTION.Role.Primary)
-	for button: Button in [_back, _options, _mode_button, %CopyAddress]:
+	for button: Button in [_back, _options, _mode_button, _rules_button, %CopyAddress]:
 		CAPTION.set_role(button, CAPTION.Role.Secondary)
 	_port.text = str(LanRoom.DEFAULT_PORT)
 	_fill_addresses()
@@ -92,8 +100,10 @@ func _ready() -> void:
 	_back.pressed.connect(_go_back)
 	_build_console()
 	_build_mode_picker()
+	_build_rulebook()
 	_build_leave_dialog()
 	_mode_button.pressed.connect(_open_mode_picker)
+	_rules_button.pressed.connect(_open_rulebook)
 	_options.pressed.connect(_open_console)
 	%CopyAddress.pressed.connect(_copy_address)
 	_room.room_changed.connect(_refresh)
@@ -165,7 +175,41 @@ func _build_mode_picker() -> void:
 	_mode_picker.build()
 	_mode_picker.confirmed.connect(_confirm_mode)
 	_mode_picker.cancelled.connect(_close_mode_picker)
+	_mode_picker.rules_requested.connect(_open_rulebook_for_mode)
 	_mode_picker.hide()
+
+
+## 构建高于大厅和海报选择页的本地说明层，开局时自动撤下。
+func _build_rulebook() -> void:
+	var layer := CanvasLayer.new() # 独立纸面覆盖全部原有操作，低于阵营揭晓和离房确认。
+	layer.layer = 110
+	add_child(layer)
+	_rulebook = RULEBOOK.new()
+	_rulebook.name = "Rulebook"
+	_rulebook.theme = theme
+	layer.add_child(_rulebook)
+	_rulebook.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_rulebook.build()
+	_rulebook.closed.connect(_close_rulebook)
+
+
+## 查看当前房间玩法的说明，双方即使已准备也可打开。
+func _open_rulebook() -> void:
+	if _room.phase != LanRoom.Phase.Waiting or _room.mode_config == null:
+		return
+	_rulebook.open(_room.mode_config.get_rulebook())
+
+
+## 海报页按 [param mode_id] 查阅当前已注册模式，仅本地读取说明。
+func _open_rulebook_for_mode(mode_id: StringName) -> void:
+	if _room.mode_config != null and _room.mode_config.get_mode_id() == mode_id:
+		_open_rulebook()
+
+
+## 关闭说明，不更改房间、已准备状态或当前海报页。
+func _close_rulebook() -> void:
+	_rulebook.release_focus()
+	_rulebook.hide()
 
 
 ## 仅未准备的房主可在已建房阶段选择玩法，客机只能查看同步的房间模式。
@@ -192,7 +236,7 @@ func _close_mode_picker() -> void:
 	$Board.show()
 
 
-## 使用单机现有墓碑确认面板和按钮，遮挡当前页面但不改变网络、阵容或战斗时间。
+## 复用确认面板交互，使用联机新美术和全宽按钮，遮挡当前页面但不改变网络、阵容或战斗时间。
 func _build_leave_dialog() -> void:
 	var layer := CanvasLayer.new() # 高于 HUD 100 层与阵营揭晓 120 层，只在本地显示。
 	layer.layer = 130
@@ -210,8 +254,16 @@ func _build_leave_dialog() -> void:
 	_leave_confirm.add_child(shade)
 	_leave_confirm.move_child(shade, 0)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var panel: Panel = _leave_confirm.get_node("Panel") # 原版墓碑框保持原来大小及内部按钮比例。
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_KEEP_SIZE)
+	var panel: Panel = _leave_confirm.get_node("Panel") # 与战斗弹窗保持一致的框体比例。
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -240
+	panel.offset_right = 240
+	panel.offset_top = -230
+	panel.offset_bottom = 230
+	var body: Control = panel.get_node("BoxContainer") # 在框体深色正文区重新居中。
+	body.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	body.position = Vector2(60, 135)
+	body.size = Vector2(360, 165)
 	var label: Label = panel.get_node("BoxContainer/Label") # 原版文本框居中显示当前退出后果。
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -229,10 +281,25 @@ func _build_leave_dialog() -> void:
 	for button: BaseButton in [panel.get_node("confirm"), panel.get_node("cancel")]: # 不允许 Enter 或手柄意外确认断线。
 		button.focus_mode = Control.FOCUS_NONE
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		CAPTION.apply_style(button, 19, CAPTION.Role.Danger if button.name == &"confirm" else CAPTION.Role.Primary) # 退出确认突出危险，取消突出安全。
+		CAPTION.apply_style(button, 28, CAPTION.Role.Danger if button.name == &"confirm" else CAPTION.Role.Primary) # 退出确认突出危险，取消突出安全。
+		button.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		button.position = Vector2(48 if button.name == &"confirm" else 248, 343)
+		button.size = Vector2(184, 67)
+	_skin_leave_dialog()
 	panel.get_node("confirm").pressed.connect(_confirm_leave)
 	panel.get_node("cancel").pressed.connect(_close_leave_dialog)
 	_leave_confirm.hide()
+
+
+## 根据房间是否已分配阵营更新本地离房确认；分配前使用中性的石框。
+func _skin_leave_dialog() -> void:
+	var plants := _room.plant_id != 0 and multiplayer.get_unique_id() == _room.plant_id # 尚未分配时不暗示玩家阵营。
+	var panel: Panel = _leave_confirm.get_node("Panel") # 离房层只替换底图，不替换确认信号。
+	var background := StyleBoxTexture.new() # 整张源图按与战斗菜单一致的框体大小显示。
+	background.texture = SKIN.board(plants)
+	panel.add_theme_stylebox_override("panel", background)
+	for button: BaseButton in [panel.get_node("confirm"), panel.get_node("cancel")]: # 两个操作沿用相同阵营按钮美术。
+		SKIN.skin_button(button, plants)
 
 
 ## 返回当前房间/局号/对方编号，任何一项变化后旧确认窗口失效。
@@ -240,12 +307,13 @@ func _current_leave_context() -> Vector3i:
 	return Vector3i(int(_room.phase), _room.match_number, _room.guest_id)
 
 
-## 大厅、揭晓、选卡与结算的显式离房操作共用原版确认窗口。
+## 大厅、揭晓、选卡与结算的显式离房操作共用新阵营确认窗口。
 ## 关闭窗体只取消请求，真正退出由 [method _confirm_leave] 完成。
 func _request_leave() -> void:
 	if _room.phase not in [LanRoom.Phase.Waiting, LanRoom.Phase.Assigned] or _leave_confirm.visible:
 		return
 	_leave_context = _current_leave_context()
+	_skin_leave_dialog()
 	var panel: Panel = _leave_confirm.get_node("Panel") # 仅更改本地对话框文字。
 	var label: Label = panel.get_node("BoxContainer/Label") # 说明房主解散和客机离开的区别。
 	if _room.is_host:
@@ -327,6 +395,7 @@ func _enter_battle(plant_player_id: int, _zombie_player_id: int) -> void:
 	_battle = scene.instantiate()
 	_battle.name = "Battle"
 	_close_leave_dialog() # 大厅确认框不能跨阶段影响已分配的对局。
+	_close_rulebook() # 双方都准备后直接进入阵营揭晓，不让说明遮挡开局。
 	# 玩法发出本地退出请求和选卡结束通知，不直接依赖大厅的 UI 节点。
 	if _battle.has_signal("leave_requested"):
 		_battle.connect("leave_requested", _request_leave)
@@ -367,18 +436,18 @@ func _show_role_reveal(plants: bool) -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	veil.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var texture := preload("res://assets/image/ui/ui_main_game_menu/UI_BG/dialog_BG.png") # 复用单机墓碑原贴图。
-	var original_size := texture.get_size() # 原贴图 323×310 像素。
-	var compact_size := Vector2(original_size.x, original_size.y - 46.0) # 仅缩短底部无按钮的空白石板。
-	var reveal_scale := 1.35 # 保留原来的整体放大倍率和浮雕比例。
+	var texture := SKIN.board(plants) # 植物木框与僵尸墓碑对应各阵营。
+	var original_size := texture.get_size() # 两张源图均保留各自完整分辨率。
+	var compact_size := Vector2(original_size.x, original_size.y * 264.0 / 310.0) # 只缩短底部空白按钮区。
+	var reveal_scale := 436.0 / original_size.x # 两端显示相同的逻辑宽度，不受源分辨率影响。
 	var card := Control.new() # 以缩短后的墓碑尺寸重新居中，保留整体淡入动画。
 	card.custom_minimum_size = compact_size * reveal_scale
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(card)
 	var stone := NinePatchRect.new() # 上部骷髅、内框和底部石座均不拉伸，只压缩中间空白区。
 	stone.texture = texture
-	stone.patch_margin_top = 218 # 保留正文内框及其下缘。
-	stone.patch_margin_bottom = 32 # 保留底部石框及阴影。
+	stone.patch_margin_top = roundi(original_size.y * 0.71) # 保留正文内框及其下缘。
+	stone.patch_margin_bottom = roundi(original_size.y * 0.10) # 保留底部边框及阴影。
 	stone.size = compact_size
 	stone.scale = Vector2.ONE * reveal_scale
 	stone.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -511,6 +580,13 @@ func _go_back() -> void:
 ## [param event] 优先处理退出确认窗的键盘输入；Esc 只取消弹窗，阵营揭晓时 Esc 只请求确认。
 ## 禁止 Enter 或手柄确认穿透遮罩，避免误提交阵容或误离开房间。
 func _input(event: InputEvent) -> void:
+	if _rulebook.visible:
+		if event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			_close_rulebook()
+		elif event is InputEventKey or event is InputEventJoypadButton:
+			get_viewport().set_input_as_handled()
+		return
 	if _leave_confirm.visible:
 		if event.is_action_pressed("ui_cancel"):
 			get_viewport().set_input_as_handled()
@@ -551,6 +627,17 @@ func _refresh() -> void:
 	var connecting := _room.phase == LanRoom.Phase.Connecting
 	_options.visible = _room.phase == LanRoom.Phase.Offline or (_room.is_host and _room.phase == LanRoom.Phase.Waiting)
 	_options.disabled = not _room.can_edit_options()
+	# 已实现的玩法说明可以在等待房间中独立打开，保留双方准备状态。
+	var has_rules := _room.mode_config != null and not _room.mode_config.get_rulebook().is_empty() # 未来未实现模式不展示入口。
+	var show_rules := _room.phase == LanRoom.Phase.Waiting and has_rules # 仅房间等待阶段展示。
+	_rules_button.visible = show_rules
+	if not show_rules and _rulebook.visible:
+		_close_rulebook()
+	var mode_label: Label = $Board/Mode # 与房主的可点模式按钮保持同一对称布局。
+	mode_label.position.x = 183 if show_rules else 108
+	mode_label.size.x = 290 if show_rules else 584
+	mode_label.add_theme_font_size_override("font_size", 21 if show_rules else 28)
+	_mode_button.position.x = 183 if show_rules else 255
 	# 仅房主等待区显示海报选择入口，其余状态沿用原来的房间模式文字。
 	_mode_button.visible = _room.is_host and _room.phase == LanRoom.Phase.Waiting
 	_mode_button.disabled = not _room.can_edit_options()
@@ -560,7 +647,7 @@ func _refresh() -> void:
 	if _room.mode_config != null:
 		_mode_button.text = "%s · %d倍  ▸" % [_room.mode_config.display_name, _room.match_speed]
 		$Board/Mode.text = _room.mode_config.display_name if _room.phase in [LanRoom.Phase.Offline, LanRoom.Phase.Connecting] \
-				else "%s  ·  对局速率 %d 倍" % [_room.mode_config.display_name, _room.match_speed]
+				else "%s · %d倍" % [_room.mode_config.display_name, _room.match_speed]
 	if _console.visible and _options.disabled:
 		_close_console()
 	_setup.visible = _room.phase == LanRoom.Phase.Offline or connecting

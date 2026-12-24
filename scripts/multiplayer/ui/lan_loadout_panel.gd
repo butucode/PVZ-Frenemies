@@ -142,10 +142,6 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 				_bank.warn_candidate(card, false)
 		elif not rules.config.zombie_selectable(key):
 			_bank.warn_candidate(card, true)
-		else:
-			var group := rules.config.group_for(key) # 兵种首次可用的波次。
-			var wave := rules.config.waves[group] # 候选与上栏都显示首次解锁时的数量。
-			card.get_node("Stock").text = "×%d" % wave.get_rule(key).capacity(wave.quota)
 		_candidates.append(card)
 	if plants and rules.config.allow_imitater:
 		_setup_imitater()
@@ -629,8 +625,6 @@ func _move_card(id: int, slot_index: int) -> void:
 	if not _moving.has(id):
 		var copy := _bank.make_card(candidate.card_reference, true) # 本轮选卡只创建一次。
 		copy.position = home
-		if not plants:
-			copy.get_node("Stock").text = candidate.get_node("Stock").text
 		_moving[id] = copy
 	var card := _moving[id] # 在原位置继续移动，避免重新从候选区飞入。
 	if _flights.has(id):
