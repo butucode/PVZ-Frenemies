@@ -3,23 +3,31 @@ extends RefCounted
 
 ## 大厅「创建房间」使用的方正少儿字体；联机复用单机弹窗时只覆盖文字，不改原美术和单机主题。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
-## 大厅石质按钮普通文字颜色，与 LanLobby 的 Theme_lobby 保持一致。
-const NORMAL := Color(1, 0.94, 0.68, 1)
-## 大厅悬停时的浅绿色反馈。
-const HOVER := Color(0.75, 1, 0.43, 1)
-## 大厅按下时的暖金色反馈。
-const PRESSED := Color(1, 0.74, 0.3, 1)
-## 禁用按钮的灰色文字。
-const DISABLED := Color(0.7, 0.68, 0.69, 1)
+## 按钮语义，独立于按钮类型、显示文案和网络状态。
+enum Role { Secondary, Primary, Danger }
+## 普通操作的浅金色文字。
+const NORMAL := Color("#fff0ad")
+## 推进流程及安全取消操作的草绿色文字。
+const PRIMARY := Color("#a2ff58")
+## 投降及确认退出等危险操作的暖红色文字。
+const DANGER := Color("#ff9990")
+## 禁用状态始终使用灰色文字，不受操作语义影响。
+const DISABLED := Color("#b3adaf")
+## 悬停时向白色提亮的比例，保持原有色相。
+const HOVER_AMOUNT := 0.24
+## 按下时轻微压暗的比例，仍保持原有色相。
+const PRESSED_AMOUNT := 0.12
+## 复用单机 BaseButton 时记录当前操作语义，状态切换即时更新。
+const ROLE_KEY := &"lan_button_role"
 ## 大厅按钮深色描边颜色，避免单机绿字和阴影混入联机窗口。
 const OUTLINE := Color(0.12, 0.11, 0.18, 1)
 ## 大厅按钮描边宽度（逻辑像素）。
 const OUTLINE_SIZE := 5
 
 
-## 将复用的 [param button] 文字改为大厅创建房间按钮风格，[param pixels] 根据已有按钮尺寸保留字号层级。
+## 将复用的 [param button] 文字改为大厅创建房间按钮风格，[param pixels] 保留字号层级，[param role] 指定操作语义。
 ## 原按钮贴图、点击区域、信号与按压动画完全保留；没有独立标题的字图按钮不改变。
-static func apply_style(button: BaseButton, pixels: int = 22) -> void:
+static func apply_style(button: BaseButton, pixels: int = 22, role: Role = Role.Secondary) -> void:
 	center(button)
 	var caption := button.get_node_or_null("Label") as Label # 原版按钮的独立文字节点。
 	if caption == null:
@@ -34,17 +42,47 @@ static func apply_style(button: BaseButton, pixels: int = 22) -> void:
 	caption.add_theme_constant_override("shadow_outline_size", 0)
 	# BaseButton 的普通视觉状态变化和代码设置 disabled 都触发重绘；统一由实际绘制状态同步颜色。
 	button.draw.connect(_refresh_color.bind(button, caption))
-	_refresh_color(button, caption)
+	set_role(button, role)
 
 
-## 按 [param button] 的实际绘制状态更新 [param caption]，保持大厅按钮的悬停、按下与禁用反馈。
+## 返回 [param role] 的普通状态颜色，未知语义回退到浅金色。
+static func base_color(role: Role) -> Color:
+	match role:
+		Role.Primary:
+			return PRIMARY
+		Role.Danger:
+			return DANGER
+		_:
+			return NORMAL
+
+
+## 为 [param button] 设置 [param role]，普通 Button 使用主题色，复用单机按钮则更新独立标题。
+## 在暂停、确认、再战等页面切换时可重复调用，不重新连接信号或改变布局。
+static func set_role(button: BaseButton, role: Role) -> void:
+	button.set_meta(ROLE_KEY, role)
+	var color := base_color(role) # 本次操作语义的基础色。
+	if button is Button:
+		button.add_theme_color_override("font_color", color)
+		button.add_theme_color_override("font_focus_color", color)
+		button.add_theme_color_override("font_hover_color", color.lightened(HOVER_AMOUNT))
+		button.add_theme_color_override("font_pressed_color", color.darkened(PRESSED_AMOUNT))
+		button.add_theme_color_override("font_hover_pressed_color", color.darkened(PRESSED_AMOUNT))
+		button.add_theme_color_override("font_disabled_color", DISABLED)
+	else:
+		var caption := button.get_node_or_null("Label") as Label # 原版按钮的独立标题。
+		if caption != null:
+			_refresh_color(button, caption)
+
+
+## 按 [param button] 的实际绘制状态更新 [param caption]，各语义悬停/按下保持色相，禁用统一灰色。
 static func _refresh_color(button: BaseButton, caption: Label) -> void:
-	var color := NORMAL # 普通及聚焦状态均为浅金色。
+	var role := int(button.get_meta(ROLE_KEY, Role.Secondary)) as Role # 当前页面赋予的操作语义。
+	var color := base_color(role) # 普通或聚焦时使用语义基础色。
 	match button.get_draw_mode():
 		BaseButton.DRAW_HOVER:
-			color = HOVER
+			color = color.lightened(HOVER_AMOUNT)
 		BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED:
-			color = PRESSED
+			color = color.darkened(PRESSED_AMOUNT)
 		BaseButton.DRAW_DISABLED:
 			color = DISABLED
 	if caption.get_theme_color("font_color") != color:

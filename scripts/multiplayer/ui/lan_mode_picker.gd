@@ -14,6 +14,8 @@ const CLASSIC_POSTER := preload("res://resources/multiplayer/posters/LanMode_Cla
 const BOSS_POSTER := preload("res://resources/multiplayer/posters/LanMode_Boss.png")
 ## 卡片、底部文本与原版选项面板的深色文字一致。
 const INK := Color("#51301b")
+## 石质确认与返回按钮的统一语义配色。
+const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
 ## 经典攻防的稳定模式编号，与当前房间配置进行核对。
 const CLASSIC_ID := &"classic_defense"
 ## 当前唯一可用的选项；未来加入实现完毕的新模式时才注册可用配置。
@@ -36,9 +38,11 @@ func build() -> void:
 	_selection.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var back := _button(self, "返回", Rect2(631, 515, 136, 50)) # 只关闭海报页。
 	back.name = "Back"
+	CAPTION.set_role(back, CAPTION.Role.Secondary)
 	back.pressed.connect(cancelled.emit)
 	_confirm = _button(self, "确认", Rect2(785, 515, 136, 50))
 	_confirm.name = "Confirm"
+	CAPTION.set_role(_confirm, CAPTION.Role.Primary)
 	_confirm.pressed.connect(func() -> void: confirmed.emit(_selected))
 
 

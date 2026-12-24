@@ -118,6 +118,9 @@ func _show_page(next: Page) -> void:
 	secondary.get_node("Label").text = "离开房间" if page == Page.Result else ("确认投降" if page == Page.Confirm else "投降")
 	primary.get_node("Label").text = "取消" if page == Page.Confirm else "返回游戏"
 	primary.disabled = false
+	# 投降/确认投降为危险操作，结算的离房入口仍是次要操作。
+	CAPTION.set_role(secondary, CAPTION.Role.Secondary if page == Page.Result else CAPTION.Role.Danger)
+	CAPTION.set_role(primary, CAPTION.Role.Primary)
 	detail.text = ""
 
 
@@ -165,6 +168,7 @@ func set_pause(active: bool, mine: bool) -> void:
 			owner_pause = mine
 			_show_page(Page.Paused)
 			primary.get_node("Label").text = "继续游戏" if mine else "催促"
+			CAPTION.set_role(primary, CAPTION.Role.Primary if mine else CAPTION.Role.Secondary)
 			detail.text = "不限时，点击「继续游戏」即可恢复。" if mine else "等待对方继续，你可以点击「催促」。"
 			SoundManager.play_other_SFX("pause")
 			title.text = "已暂停" if mine else "对方已暂停"

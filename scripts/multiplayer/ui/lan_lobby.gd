@@ -5,10 +5,7 @@ extends Control
 const WAIT_COLOR := Color("#ffe6aa")
 ## 玩家准备完成或分配为植物方时使用的颜色。
 const GREEN_COLOR := Color("#bbf471")
-## 原版菜单的亮草绿色，用于唯一的房间主操作；取消准备时恢复普通石质按钮字体。
-const READY_ACTION_COLOR := Color("#a2ff58")
-## 准备完成后取消准备的常规按钮文字颜色。
-const READY_CANCEL_COLOR := Color(1, 0.94, 0.68, 1)
+
 ## 僵尸方的阵营颜色。
 const ZOMBIE_COLOR := Color("#cec0ff")
 
@@ -79,6 +76,11 @@ var _leave_context := Vector3i(-1, -1, -1)
 ## 填充地址列表并连接本地操作。只有主动创建或加入房间才会打开网络连接。
 func _ready() -> void:
 	$Board/Mode.text = _room.mode_config.display_name if _room.mode_config != null else "玩法配置缺失"
+	# 创建/加入均为首页的并列主操作，其余非破坏性入口维持普通配色。
+	for button: Button in [_host, _join]:
+		CAPTION.set_role(button, CAPTION.Role.Primary)
+	for button: Button in [_back, _options, _mode_button, %CopyAddress]:
+		CAPTION.set_role(button, CAPTION.Role.Secondary)
 	_port.text = str(LanRoom.DEFAULT_PORT)
 	_fill_addresses()
 	_host.pressed.connect(_open.bind(true))
@@ -225,7 +227,7 @@ func _build_leave_dialog() -> void:
 	for button: BaseButton in [panel.get_node("confirm"), panel.get_node("cancel")]: # 不允许 Enter 或手柄意外确认断线。
 		button.focus_mode = Control.FOCUS_NONE
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		CAPTION.apply_style(button, 19) # 90像素确认键容纳四字标题和描边。
+		CAPTION.apply_style(button, 19, CAPTION.Role.Danger if button.name == &"confirm" else CAPTION.Role.Primary) # 退出确认突出危险，取消突出安全。
 	panel.get_node("confirm").pressed.connect(_confirm_leave)
 	panel.get_node("cancel").pressed.connect(_close_leave_dialog)
 	_leave_confirm.hide()
@@ -590,10 +592,7 @@ func _refresh() -> void:
 	var confirmed := _room.host_ready if _room.is_host else _room.guest_ready
 	_ready_button.text = "取消准备" if confirmed else "准备就绪"
 	# 使用同一按钮的状态样式，避免改变准备与房间协议；缺少对手时仍用主题禁用色。
-	var action_color := READY_CANCEL_COLOR if confirmed else READY_ACTION_COLOR # 主操作亮绿，撤销动作恢复常规色。
-	_ready_button.add_theme_color_override("font_color", action_color)
-	_ready_button.add_theme_color_override("font_focus_color", action_color)
-	_ready_button.add_theme_color_override("font_hover_color", READY_CANCEL_COLOR if confirmed else Color("#c6ff89"))
+	CAPTION.set_role(_ready_button, CAPTION.Role.Secondary if confirmed else CAPTION.Role.Primary)
 	_render_seat(_host_state, LanRoom.HOST_ID, _room.host_ready)
 	_render_seat(_guest_state, _room.guest_id, _room.guest_ready)
 	if _room.phase == LanRoom.Phase.Assigned:

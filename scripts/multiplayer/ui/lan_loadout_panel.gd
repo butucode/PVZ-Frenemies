@@ -2,6 +2,9 @@
 extends Control
 class_name LanLoadoutPanel
 
+## 统一联机石质操作按钮语义色。
+const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
+
 ## 提交 [param pages] 中各页的已选角色编号，每页按点击顺序排列。
 signal submitted(pages: Array)
 ## 请求显示离房确认窗口，由大厅处理；不直接断开连接。
@@ -163,9 +166,7 @@ func _build_leave_button() -> void:
 	_leave_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_leave_button.add_theme_font_override("font", FONT)
 	_leave_button.add_theme_font_size_override("font_size", 22)
-	_leave_button.add_theme_color_override("font_color", Color("#fff1ae"))
-	_leave_button.add_theme_color_override("font_hover_color", Color("#c4ff6d"))
-	_leave_button.add_theme_color_override("font_pressed_color", Color("#ffbd4c"))
+	CAPTION.set_role(_leave_button, CAPTION.Role.Secondary)
 	_leave_button.add_theme_color_override("font_outline_color", Color("#221e32"))
 	_leave_button.add_theme_constant_override("outline_size", 5)
 	var stone := StyleBoxTexture.new() # 与大厅相同的石质九宫格及边距。
