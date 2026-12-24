@@ -67,6 +67,8 @@ var _role_tween: Tween
 const LEAVE_DIALOG := preload("res://scenes/ui/dialog_confirm.tscn")
 ## 原版可变按钮标题全幅居中工具。
 const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
+## 联机弹窗的统一标题、正文与胜负字体资源。
+const TYPOGRAPHY := preload("res://scripts/multiplayer/ui/lan_dialog_typography.gd")
 ## 高于角色揭晓和战斗 HUD 的本地退出确认层。
 var _leave_confirm: Control
 ## 记录弹窗创建时的房间状态，避免迟到确认作用于新房间或新对局。
@@ -218,7 +220,7 @@ func _build_leave_dialog() -> void:
 	label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# 退出后果正文也去掉继承的纯绿宋体，与其他联机提示保持可读。
-	label.add_theme_font_override("font", CAPTION.FONT)
+	label.add_theme_font_override("font", TYPOGRAPHY.body_font())
 	label.add_theme_font_size_override("font_size", 20)
 	label.add_theme_color_override("font_color", Color("#fff0ce"))
 	label.add_theme_color_override("font_outline_color", CAPTION.OUTLINE)
@@ -396,8 +398,8 @@ func _show_role_reveal(plants: bool) -> void:
 	content.add_child(rows)
 	_add_reveal_label(rows, "阵营已确定", 22, Color("#f2d8ac"))
 	_add_reveal_label(rows, "你是植物方" if plants else "你是僵尸方", 37, accent)
-	_add_reveal_label(rows, "布置防线，守住你的房子" if plants else "率领僵尸，突破对手的防线", 19, Color.WHITE)
-	_add_reveal_label(rows, "即将进入选卡…", 17, Color("#d6cfc4"))
+	_add_reveal_label(rows, "布置防线，守住你的房子" if plants else "率领僵尸，突破对手的防线", 19, Color.WHITE, true)
+	_add_reveal_label(rows, "即将进入选卡…", 17, Color("#d6cfc4"), true)
 	card.modulate.a = 0.0
 	_role_tween = create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	_role_tween.tween_property(card, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
@@ -406,12 +408,13 @@ func _show_role_reveal(plants: bool) -> void:
 	_role_tween.finished.connect(_clear_role_reveal)
 
 
-## 向 [param rows] 添加居中文案 [param title]，字号 [param pixels] 和颜色 [param color] 仅作用于阵营揭晓。
-func _add_reveal_label(rows: VBoxContainer, title: String, pixels: int, color: Color) -> void:
+## 向 [param rows] 添加居中文案 [param title]，字号 [param pixels] 和颜色 [param color] 仅作用于阵营揭晓；[param body] 为真时使用正文细黑。
+func _add_reveal_label(rows: VBoxContainer, title: String, pixels: int, color: Color, body := false) -> void:
 	var label := Label.new() # 每条文案都不接管遮罩的输入。
 	label.text = title
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", TYPOGRAPHY.body_font() if body else TYPOGRAPHY.TITLE)
 	label.add_theme_font_size_override("font_size", pixels)
 	label.add_theme_color_override("font_color", color)
 	rows.add_child(label)
@@ -618,8 +621,16 @@ func _render_seat(label: Label, id: int, confirmed: bool) -> void:
 		label.text = "植物方" if id == _room.plant_id else "僵尸方"
 		label.modulate = GREEN_COLOR if id == _room.plant_id else ZOMBIE_COLOR
 	else:
+		var became_ready := confirmed and label.text != "已准备" and id != (LanRoom.HOST_ID if _room.is_host else _room.guest_id) # 只高亮对方首次准备，不在每次同步重播。
 		label.text = "已准备" if confirmed else "未准备"
 		label.modulate = GREEN_COLOR if confirmed else WAIT_COLOR
+		if became_ready:
+			label.modulate = GREEN_COLOR.lightened(0.45)
+			var glow := label.create_tween().set_ignore_time_scale(true) # 准备取消或阵营改变时旧动画不覆盖新颜色。
+			glow.tween_method(func(progress: float) -> void:
+				if label.text == "已准备":
+					label.modulate = GREEN_COLOR.lightened(0.45 * (1.0 - progress))
+			, 0.0, 1.0, 0.16)
 
 
 ## 替换底部的 [param message]，[param failed] 为真时以深红色强调连接错误。

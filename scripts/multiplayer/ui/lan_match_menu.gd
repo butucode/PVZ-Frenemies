@@ -10,6 +10,8 @@ signal again
 
 ## 联机复用按钮的全幅标题布局。
 const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
+## 联机弹窗标题、正文及胜负标题的字体分工。
+const TYPOGRAPHY := preload("res://scripts/multiplayer/ui/lan_dialog_typography.gd")
 
 ## 与种植、投放等卡片操作分开的菜单请求编号。
 enum Request { Pause = 10, Resume, Urge, Surrender }
@@ -42,6 +44,8 @@ var owner_pause := false
 var _shake: Tween
 ## 对话框正常位置，单位为画布像素。
 var _origin := Vector2.ZERO
+## 本局专用暂停提示播放器，暂停时仍处理；避免全局音池的帧去重和无限扩容。
+var _pause_cue: AudioStreamPlayer
 
 
 ## 只移除 [param button] 的原单机跳转，保留按下和松开反馈，改由 [param callback] 响应。
@@ -92,12 +96,20 @@ func setup(field: LanFrontField) -> void:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.mouse_filter = MOUSE_FILTER_IGNORE
 		label.theme_type_variation = &"Label2"
+		label.add_theme_font_override("font", TYPOGRAPHY.TITLE if label == title else TYPOGRAPHY.body_font())
 		label.add_theme_color_override("font_outline_color", Color("#221e32"))
-		label.add_theme_constant_override("outline_size", 5)
+		label.add_theme_constant_override("outline_size", 5 if label == title else 2)
 		label.add_theme_font_size_override("font_size", 29 if label == title else 20)
-		label.add_theme_color_override("font_color", Color("#ffdd80") if label == title else Color.WHITE)
+		label.add_theme_color_override("font_color", Color("#ffdd80") if label == title else Color("#fff0ce"))
+		label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
 		label.position = Vector2(80, 120 if label == title else 184)
 		label.size = Vector2(252, 62 if label == title else 98)
+	_pause_cue = AudioStreamPlayer.new()
+	_pause_cue.process_mode = Node.PROCESS_MODE_ALWAYS
+	_pause_cue.bus = AudioServer.get_bus_name(SoundManager.Bus.SFX)
+	_pause_cue.stream = SoundManager.SFXOtherMap[&"pause"]
+	_pause_cue.max_polyphony = 6 # 连点可重叠播放，超过声部上限只替换最早声部而不丢弃新点击。
+	add_child(_pause_cue)
 	_show_page(Page.Closed)
 
 
@@ -154,7 +166,10 @@ func _secondary() -> void:
 func _primary() -> void:
 	match page:
 		Page.Paused:
-			request.emit(Request.Resume if owner_pause else Request.Urge)
+			if owner_pause:
+				request.emit(Request.Resume)
+			else:
+				request.emit(Request.Urge)
 		Page.Result:
 			again.emit()
 		_:
@@ -170,10 +185,18 @@ func set_pause(active: bool, mine: bool) -> void:
 			primary.get_node("Label").text = "继续游戏" if mine else "催促"
 			CAPTION.set_role(primary, CAPTION.Role.Primary if mine else CAPTION.Role.Secondary)
 			detail.text = "不限时，点击「继续游戏」即可恢复。" if mine else "等待对方继续，你可以点击「催促」。"
-			SoundManager.play_other_SFX("pause")
+			_pause_cue.play()
 			title.text = "已暂停" if mine else "对方已暂停"
 	elif page == Page.Paused:
 		_show_page(Page.Closed)
+
+
+## 每次催促经主机确认后播放与暂停相同的音效，保留可连点按钮及发送提示。
+func urge_confirmed() -> void:
+	if page != Page.Paused or owner_pause:
+		return
+	detail.text = "已催促，等待对方继续游戏。"
+	_pause_cue.play()
 
 
 ## 仅在自己的暂停窗口展示主机挑选的 [param line]，抖动结束时还原位置。
@@ -181,21 +204,23 @@ func nudge(line: String) -> void:
 	if page != Page.Paused or not owner_pause:
 		return
 	detail.text = line
+	_pause_cue.play() # 接收端每条确认同样播放原有暂停音效。
 	if _shake != null:
 		_shake.kill()
-	_shake = create_tween()
+	_shake = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).set_ignore_time_scale(true)
 	for shift: int in [-8, 7, -6, 5, -3, 0]: # 横向像素，逐次衰减。
 		_shake.tween_property(dialog, "position", _origin + Vector2(shift, 0), 0.045)
 
 
-## [param won] 表示本地胜负，[param reason] 描述本局结束方式。
-func result(won: bool, reason: String) -> void:
+## [param won] 表示本地胜负，[param reason] 描述结束方式，[param report] 为双方共享的三行战报。
+func result(won: bool, reason: String, report: String = "") -> void:
 	_show_page(Page.Result)
 	title.text = "你赢了" if won else "你输了"
 	title.position = Vector2(68, 119)
 	title.size = Vector2(276, 86)
+	title.add_theme_font_override("font", TYPOGRAPHY.result_font()) # 华文琥珀只用于胜负大标题。
 	title.add_theme_font_size_override("font_size", 52)
-	title.add_theme_constant_override("outline_size", 9)
+	title.add_theme_constant_override("outline_size", 6) # 粗圆字形无需过厚描边。
 	title.add_theme_color_override("font_color", Color("#ffe463") if won else Color("#ff8275"))
 	title.add_theme_color_override("font_outline_color", Color("#5b360e") if won else Color("#570d21"))
 	detail.position.y = 201
@@ -208,6 +233,11 @@ func result(won: bool, reason: String) -> void:
 			star.position = Vector2(206 + side * 118, 160)
 			dialog.add_child(star)
 	detail.text = reason
+	if not report.is_empty():
+		detail.position = Vector2(64, 195)
+		detail.size = Vector2(284, 106)
+		detail.add_theme_font_size_override("font_size", 17)
+		detail.text = reason + "\n" + report
 	votes(false, false)
 
 

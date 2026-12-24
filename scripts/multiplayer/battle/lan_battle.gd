@@ -19,6 +19,10 @@ var _sounds: Array[AudioStream] = []
 var _pending_sounds := PackedInt32Array()
 ## 当前暂停请求者的连接编号，0 表示未暂停。
 var _pause_id := 0
+## 首次触发小推车所处的波次（零基，-1 表示未触发）。
+var _first_mower_wave := -1
+## 首次触发小推车的行号（零基）。
+var _first_mower_lane := -1
 ## 发给客机用于插值的本局累计战斗秒数，暂停时不增加。
 var _elapsed := 0.0
 ## 继承单机前院布局的专用场景，切换时保留大厅子树和网络接口。
@@ -312,6 +316,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_elapsed += delta
 	# 即使在物理帧之间收到进屋事件，也要确保发出可靠终局帧。
+	_record_mower()
 	var previous := _rules.phase
 	var previous_wave := _rules.wave # 自动解锁可能不改变投放阶段。
 	_rules.advance(delta)
@@ -383,6 +388,11 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 			_set_pause(0)
 			_publish(true)
 		elif action == MENU.Request.Urge and sender != _pause_id:
+			# 朋友局允许连续催促，不限频；每个可靠请求仍由房主校验身份和暂停状态。
+			if sender == LanRoom.HOST_ID:
+				_hud.menu.urge_confirmed()
+			else:
+				_urge_ack.rpc_id(sender, _room.match_number)
 			var lines := _rules.config.reminders # 文案由房主配置，客机只发送催促请求。
 			var line := "快回来，草坪等你呢！" if lines.is_empty() else lines[randi_range(0, lines.size() - 1)].left(60) # 限制显示长度。
 			if _pause_id == LanRoom.HOST_ID:
@@ -466,6 +476,13 @@ func _nudge(line: String) -> void:
 		_hud.menu.nudge(line)
 
 
+## 房主确认 [param number] 局的单次催促，操作方播放一次暂停提示音。
+@rpc("authority", "call_remote", "reliable")
+func _urge_ack(number: int) -> void:
+	if _running and number == _room.match_number:
+		_hud.menu.urge_confirmed()
+
+
 ## 将房主拒绝本次操作的 [param reason] 显示给客机。
 @rpc("authority", "call_remote", "reliable")
 func _rejected(reason: String) -> void:
@@ -473,8 +490,20 @@ func _rejected(reason: String) -> void:
 		_hud.tell(reason)
 
 
+## 从权威小车记录首次触发的波次和行，不改变小车原有行为。
+func _record_mower() -> void:
+	if _first_mower_wave >= 0:
+		return
+	for mower: Variant in _field.game_item_manager.gim_lawn_mover.all_lawn_movers: # 只记录已实际出动的小车。
+		if is_instance_valid(mower) and mower.is_moving:
+			_first_mower_wave = _rules.wave
+			_first_mower_lane = mower.lane
+			return
+
+
 ## 主机采集一帧。重要操作 [param confirmed] 使用可靠通道，普通帧独立传输，避免丢包阻塞后续位置。
 func _publish(confirmed: bool) -> void:
+	_record_mower()
 	_frame += 1
 	# 可靠操作帧不能推迟下一次例行采样，避免连续收光时运动快照节奏被打断。
 	var now := Time.get_ticks_usec() # 单调真实时钟，掉帧后不集中补发积压的网络包。
@@ -496,10 +525,17 @@ func _publish(confirmed: bool) -> void:
 		state.effects = effects
 		confirmed = true
 	if state.phase == LanDefenseRules.Phase.Finished:
+		state.first_mower_wave = _first_mower_wave
+		state.first_mower_lane = _first_mower_lane
+		state.remaining_mowers = 0
+		for mower: Variant in _field.game_item_manager.gim_lawn_mover.all_lawn_movers: # 尚未触发的小车才算剩余防线。
+			if is_instance_valid(mower) and not mower.is_moving and not mower.is_destroyed and not mower.is_queued_for_deletion():
+				state.remaining_mowers += 1
 		state.fall = _field.last_fall
 		if is_instance_valid(_field.intruder):
 			state.intruder = _field.intruder.get_meta(LanFieldSync.ID_KEY, 0)
 			state.intruder_type = _field.intruder.zombie_type
+			state.intruder_lane = _field.intruder.lane
 	if not _pending_sounds.is_empty():
 		_hear.rpc_id(_room.guest_id, _room.match_number, _pending_sounds)
 		_pending_sounds.clear()
@@ -698,7 +734,16 @@ func _show_result() -> void:
 	if state.surrendered:
 		reason = "对方已投降" if won else "你已投降"
 	_hud.menu.show()
-	_hud.menu.result(won, reason)
+	var first := "小推车：未触发" # 双方读取同一份终局统计。
+	if state.get("first_mower_wave", -1) >= 0:
+		first = "首辆小车：第%d波 · 第%d行" % [state.first_mower_wave + 1, state.first_mower_lane + 1]
+	var counts := PackedStringArray() # 逐波实际主动部署量，不含召唤物。
+	for count: int in state.used:
+		counts.append(str(count))
+	var last := "剩余小车：%d" % state.get("remaining_mowers", 0) # 投降和守住时均报告当前剩余。
+	if not state.surrendered and not defended and state.has("intruder_lane"):
+		last = "突破路线：第%d行" % (state.intruder_lane + 1)
+	_hud.menu.result(won, reason, "\n".join([first, "三波投放：" + " / ".join(counts), last]))
 	_wave_music.stop_music()
 	if state.surrendered:
 		if not won:

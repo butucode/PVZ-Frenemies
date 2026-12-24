@@ -151,4 +151,4 @@ func _draw() -> void:
 	if _progress > 0:
 		var region := Rect2(0, 0, GRASS.get_width() * _progress, GRASS.get_height()) # 按原图像素裁切。
 		draw_texture_rect_region(GRASS, Rect2(center - 224, 240, 444 * _progress, 46), region)
-	_caption(311, "加载完成" if _progress >= 1.0 else "%d 秒" % ceili((1.0 - _progress) * DURATION_MS * 0.001), Color("#fff2b0"), 24)
+	_caption(311, "双方阵容已公开" if _progress >= 1.0 else "%d 秒" % ceili((1.0 - _progress) * DURATION_MS * 0.001), Color("#fff2b0"), 24)

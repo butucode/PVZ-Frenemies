@@ -6,7 +6,7 @@ class_name LanFieldSync
 enum Slot {
 	ID, ## 本局唯一正整数，不传递引擎对象编号。
 	KIND, ## 视觉实例种类。
-	TYPE, ## 角色或弹丸注册表编号，其他种类为 0。
+	TYPE, ## 角色或弹丸注册表编号；阳光和金币为真实面值。
 	X, ## 世界横坐标。
 	Y, ## 世界纵坐标。
 	LANE, ## 零基行号，阳光为 -1。
@@ -213,6 +213,7 @@ func replay(events: Array) -> void:
 			if not is_instance_valid(view):
 				view = _create_view(Kind.Zombie, event[2], event[3])
 			if view is Zombie000Base:
+				_sync_zombie_lane(view, event[3])
 				view.global_position = event[4]
 				_play_death(view, event[5], event[6])
 
@@ -352,7 +353,7 @@ func capture() -> PackedInt32Array:
 	for item: Node in _field.suns.get_children():
 		if item is Sun and not item.collected and not item.is_queued_for_deletion():
 			_suns[_id(item)] = item
-			_append(data, item, Kind.Sunlight, 0, -1)
+			_append(data, item, Kind.Sunlight, item.sun_value, -1)
 	# 金币使用独立局内编号，原版抛物线与被吸取的位置照常同步。
 	_coins.clear()
 	for coin: Node in _field.drop_item_manager.dim_coin.all_drop_coin_parent.get_children():
@@ -856,6 +857,9 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 			view = anchor
 		Kind.Sunlight:
 			view = SceneRegistry.SUN.instantiate()
+			view.sun_value = type_id # 在入树前设置，原版 _ready 按面值计算比例。
+			view.allow_auto_collect = false
+			view.collected = true # 展示寿命由房主快照控制，禁止客机独立消失。
 		Kind.Coin:
 			var resource: PackedScene = SceneRegistry.COIN_SILVER if type_id == 10 else SceneRegistry.COIN_GOLD if type_id == 50 else SceneRegistry.COIN_DIAMOND # 仅三种原版硬币视觉资源。
 			view = resource.instantiate()
@@ -1009,6 +1013,13 @@ static func _health_value(bar: ProgressBar, label: Label, value: int, maximum: i
 		bar.set_value_no_signal(float(value) / maximum)
 
 
+## 将展示 [param zombie] 的行号与 [param lane] 对齐，只更新视觉层级，不调用原版换行战斗逻辑。
+func _sync_zombie_lane(zombie: Zombie000Base, lane: int) -> void:
+	if zombie.lane != lane:
+		zombie.lane = lane
+		zombie.z_index = lane * 50 + 30
+
+
 ## 根据 [param data] 中 [param offset] 处的生命值与动作标记校正 [param view]，不调用伤害接口。
 func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	# 同一整数打包攻击、技能、携带物和减速标记。
@@ -1040,6 +1051,7 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 			view.body.body_light()
 		view.set_meta(&"lan_bitten", bitten)
 	if view is Zombie000Base:
+		_sync_zombie_lane(view, data[offset + Slot.LANE])
 		var total := data[offset + Slot.HP] # 包含护具，只在真实扣血时播放单机闪白。
 		if total < int(view.get_meta(&"lan_hp", total)):
 			view.body.body_light()

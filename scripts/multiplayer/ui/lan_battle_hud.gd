@@ -27,6 +27,12 @@ const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 const INK := Color("#402b1e")
 ## 回合与操作提示的高亮色。
 const GOLD := Color("#ffdf75")
+## 僵尸阵营使用与阵营揭晓一致的淡紫色，最后五秒仍用红色警告。
+const ZOMBIE_ACCENT := Color("#e0c4ff")
+## 无效部署的短暂反馈目标；负数表示没有有效草坪格。
+var _invalid_cell := Vector2i(-1, -1)
+## 错误格轮廓结束的真实毫秒时间。
+var _invalid_until := 0
 ## 与选卡界面共用同一条种子栏。
 const BANK := preload("res://scripts/multiplayer/ui/lan_card_bank.gd")
 ## 原版战斗卡槽的木框贴图，布防倒计时复用边框而非绘制新风格矩形。
@@ -370,6 +376,9 @@ func _click(point: Vector2) -> void:
 			queue_redraw()
 			return
 		if _plants and not _can_preview(target):
+			_invalid_cell = target
+			_invalid_until = Time.get_ticks_msec() + 380
+			tell(_field.plant_rejection(_cards[_selected].content_id, target))
 			return
 		# 植物及前两波僵尸单次落地后收卡，末波由权威快照决定名额是否耗尽。
 		var id := LanDefenseRules.card_key(_cards[_selected]) # 普通/模仿卡使用独立网络键。
@@ -516,6 +525,11 @@ func _label(box: Rect2, value: String, pixels: int, color := Color.WHITE) -> voi
 
 ## 绘制进攻方目标行。血量由角色自带的血量组件根据房间选项显示。
 func _draw_field() -> void:
+	if _plants and _field.valid_cell(_invalid_cell) and Time.get_ticks_msec() < _invalid_until:
+		var fade := clampf(float(_invalid_until - Time.get_ticks_msec()) / 380.0, 0.0, 1.0) # 错误轮廓轻闪后淡出，不修改落点。
+		var box := _field.screen_rect(_invalid_cell) # 真实格子边界。
+		draw_rect(box, Color(1.0, 0.35, 0.30, 0.16 * fade))
+		draw_rect(box, Color(1.0, 0.35, 0.30, fade), false, 2.0)
 	if not _plants and _selected >= 0 and _zombie_can_input():
 		# 悬停时与投放共用同一行判定。
 		var target := _field.hit_cell(_pointer, _zombie_lane_only())
@@ -553,9 +567,10 @@ func _draw() -> void:
 		# 开局在铲子与菜单之间的空位突出显示剩余时间，不遮住草坪与种子栏。
 		var countdown := Rect2(809, 6, 146, 65) # 原有顶部提示区域，扩大读数高度。
 		var seconds := maxi(0, ceili(_state.seconds)) # 主机权威剩余游戏秒，倍速与暂停沿用现有规则。
-		var accent := Color("#ff7770") if seconds <= 5 else GOLD # 最后五秒使用红色提醒。
+		var faction_color := GOLD if _plants else ZOMBIE_ACCENT # 阵营色只用于本地倒计时。
+		var accent := Color("#ff7770") if seconds <= 5 else faction_color # 最后五秒使用红色提醒。
 		draw_style_box(_countdown_wood, countdown)
-		_label(Rect2(countdown.position + Vector2(0, 2), Vector2(countdown.size.x, 21)), "布防倒计时" if _plants else "进攻倒计时", 16, GOLD)
+		_label(Rect2(countdown.position + Vector2(0, 2), Vector2(countdown.size.x, 21)), "布防倒计时" if _plants else "进攻倒计时", 16, faction_color)
 		_label(Rect2(countdown.position + Vector2(0, 24), Vector2(countdown.size.x, 39)), "%d 秒" % seconds, 32, accent)
 	elif _state.phase == LanDefenseRules.Phase.Resting:
 		_label(Rect2(803, 10, 154, 32), "休整 %d 秒" % ceili(_state.seconds), 18, INK)

@@ -191,10 +191,13 @@ func _build_leave_button() -> void:
 	SoundManager.setup_ui_main_game_sound(_leave_button)
 
 
-## 让提交状态同时控制清空按钮的真实禁用和灰化；拒绝阵容后恢复原样。
+## 等待房主确认或锁定后，同时禁用并灰化原版确认、清空按钮；拒绝阵容后恢复原样。
 func _sync_lock() -> void:
 	_clear_button.disabled = _locked
 	_clear_button.modulate = Color("#858585") if _locked else Color.WHITE
+	var confirm := _bank.chooser.get_node("TextureButton") as TextureButton # 保留原版带字贴图及按下动画。
+	confirm.disabled = _locked
+	confirm.modulate = Color("#858585") if _locked else Color.WHITE
 
 
 ## 复用原版候选底板的内部空间，超出视口才显示纵向滚动条，按钮仍固定在底板上。

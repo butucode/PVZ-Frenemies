@@ -178,6 +178,31 @@ func can_plant_at(plant_type: int, index: Vector2i, imitater: bool = false) -> b
 	return condition.judge_is_can_plant(cell, plant_type)
 
 
+## 为已被原版条件拒绝的 [param plant_type] 和 [param index] 提供简短本地解释，不代替实际裁决。
+func plant_rejection(plant_type: int, index: Vector2i) -> String:
+	if not valid_cell(index):
+		return "请选择草坪内的格子"
+	var cell: PlantCell = plant_cell_manager.all_plant_cells[index.x][index.y] # 使用本地已同步的占位与地形。
+	var condition: ResourcePlantCondition = CharacterRegistry.PlantInfo[plant_type][CharacterRegistry.PlantInfoAttribute.PlantConditionResource] # 复用角色原生条件。
+	if condition.is_purple_card:
+		return "需要对应前置植物" if condition.get_preplant_purple(cell, plant_type) == null else "这里不能升级"
+	if is_instance_valid(cell.plant_in_cell[condition.place_plant_in_cell]):
+		return "该位置已有植物"
+	if plant_type == CharacterRegistry.PlantType.P036CoffeeBean:
+		return "请选择正在睡觉的植物"
+	if plant_type == CharacterRegistry.PlantType.P012GraveBuster:
+		return "请选择墓碑"
+	if not cell.can_common_plant:
+		return "这格暂时无法种植"
+	if not (condition.plant_condition & cell.curr_condition):
+		if cell.curr_condition & 8 and condition.plant_condition & 16:
+			return "需要先放睡莲"
+		if cell.curr_condition & 32 and condition.plant_condition & 4:
+			return "需要先放花盆"
+		return "该植物不适合此地形"
+	return "这里不能种植"
+
+
 ## 主机将 [param plant_type] 种到 [param cell_index]，可按 [param imitater] 先生成模仿者。
 ## 非法或已占用时返回 false，由房主规则避免扣费。
 func plant_at(plant_type: CharacterRegistry.PlantType, cell_index: Vector2i, imitater: bool = false) -> bool:
