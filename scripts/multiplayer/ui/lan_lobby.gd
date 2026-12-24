@@ -347,21 +347,31 @@ func _show_role_reveal(plants: bool) -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	veil.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var card := TextureRect.new() # 复用单机 PanelDialogBG 的墓碑素材，不创建独立的 UI 美术。
-	card.texture = preload("res://assets/image/ui/ui_main_game_menu/UI_BG/dialog_BG.png")
-	card.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	card.stretch_mode = TextureRect.STRETCH_SCALE
-	card.custom_minimum_size = card.texture.get_size() * 1.35 # 整体等比放大，保持原版浮雕比例。
+	var texture := preload("res://assets/image/ui/ui_main_game_menu/UI_BG/dialog_BG.png") # 复用单机墓碑原贴图。
+	var original_size := texture.get_size() # 原贴图 323×310 像素。
+	var compact_size := Vector2(original_size.x, original_size.y - 46.0) # 仅缩短底部无按钮的空白石板。
+	var reveal_scale := 1.35 # 保留原来的整体放大倍率和浮雕比例。
+	var card := Control.new() # 以缩短后的墓碑尺寸重新居中，保留整体淡入动画。
+	card.custom_minimum_size = compact_size * reveal_scale
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(card)
+	var stone := NinePatchRect.new() # 上部骷髅、内框和底部石座均不拉伸，只压缩中间空白区。
+	stone.texture = texture
+	stone.patch_margin_top = 218 # 保留正文内框及其下缘。
+	stone.patch_margin_bottom = 32 # 保留底部石框及阴影。
+	stone.size = compact_size
+	stone.scale = Vector2.ONE * reveal_scale
+	stone.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_child(stone)
 	var accent := GREEN_COLOR if plants else ZOMBIE_COLOR # 使用房间阵营标记的同款色彩。
 	var content := CenterContainer.new() # 将文字置于原版墓碑的深色内框，避开顶端骷髅和底部石座。
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(content)
 	content.anchor_left = 0.12
 	content.anchor_right = 0.87
-	content.anchor_top = 0.25
-	content.anchor_bottom = 0.68
+	# 以原贴图的正文区域换算新高度，避免压缩石板时改变文字位置和字号。
+	content.anchor_top = original_size.y * 0.25 / compact_size.y
+	content.anchor_bottom = original_size.y * 0.68 / compact_size.y
 	var rows := VBoxContainer.new() # 阵营标题、身份与任务统一居中。
 	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rows.add_theme_constant_override("separation", 7)
