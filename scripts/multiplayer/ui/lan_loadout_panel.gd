@@ -45,6 +45,10 @@ var _moving: Dictionary[int, Card] = {}
 var _flights: Dictionary[int, Tween] = {}
 ## 提交后等待房主，拒绝时重新开放选角。
 var _locked := false
+## 选卡底板内的清空按钮，提交后必须在视觉和输入上同步锁定。
+var _clear_button: TextureButton
+## 右下角独立的离开房间按钮，远离卡片与确认区。
+var _leave_button: Button
 ## 当前错误、提示或锁定状态。
 var _message := ""
 ## 模仿者原版独立入口和遮住普通候选的弹层，仅适用于启用模仿的植物卡池。
@@ -112,8 +116,9 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	add_child(_bank)
 	_bank.setup(rules, plants, true)
 	_bank.chooser.get_node("TextureButton").pressed.connect(_submit)
-	_bank.chooser.get_node("ReCardButton").pressed.connect(leave.emit)
-	_bank.chooser.get_node("CancalCardButton").pressed.connect(_clear)
+	_clear_button = _bank.chooser.get_node("CancalCardButton")
+	_clear_button.pressed.connect(_clear)
+	_build_leave_button()
 	for group: int in range(1 if plants else rules.config.waves.size()): # 同屏展示全部候选。
 		pages.append(PackedInt32Array())
 		_pool.append_array(rules.pool(plants, group))
@@ -144,9 +149,51 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	_setup_hint()
 	# 按钮使用原生按下效果，点击候选由面板处理。
 	_bank.chooser.mouse_filter = MOUSE_FILTER_IGNORE
-	_bank.chooser.get_node("CancalCardButton").position = Vector2(20, 467)
-	_bank.chooser.get_node("ReCardButton").position = Vector2(335, 467)
+	_clear_button.position = Vector2(20, 467)
+	_sync_lock()
 	queue_redraw()
+
+
+## 在视口右下创建原版石质离开按钮，不放在候选板内，从而避免误触确认旁的退出操作。
+func _build_leave_button() -> void:
+	_leave_button = Button.new()
+	_leave_button.name = "LeaveRoomButton"
+	_leave_button.text = "离开房间"
+	_leave_button.focus_mode = Control.FOCUS_NONE
+	_leave_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_leave_button.add_theme_font_override("font", FONT)
+	_leave_button.add_theme_font_size_override("font_size", 22)
+	_leave_button.add_theme_color_override("font_color", Color("#fff1ae"))
+	_leave_button.add_theme_color_override("font_hover_color", Color("#c4ff6d"))
+	_leave_button.add_theme_color_override("font_pressed_color", Color("#ffbd4c"))
+	_leave_button.add_theme_color_override("font_outline_color", Color("#221e32"))
+	_leave_button.add_theme_constant_override("outline_size", 5)
+	var stone := StyleBoxTexture.new() # 与大厅相同的石质九宫格及边距。
+	stone.texture = preload("res://assets/image/ui/ui_main_game_menu/UI_BG/button_BG.png")
+	stone.texture_margin_left = 16
+	stone.texture_margin_right = 16
+	stone.texture_margin_top = 16
+	stone.texture_margin_bottom = 20
+	stone.content_margin_left = 15
+	stone.content_margin_top = 4
+	stone.content_margin_right = 17
+	stone.content_margin_bottom = 9
+	for state: StringName in [&"normal", &"hover", &"pressed", &"disabled", &"focus"]: # 统一使用已有石框。
+		_leave_button.add_theme_stylebox_override(state, stone)
+	add_child(_leave_button)
+	_leave_button.set_anchors_and_offsets_preset(PRESET_BOTTOM_RIGHT)
+	_leave_button.offset_left = -165
+	_leave_button.offset_right = -12
+	_leave_button.offset_top = -58
+	_leave_button.offset_bottom = -8
+	_leave_button.pressed.connect(leave.emit)
+	SoundManager.setup_ui_main_game_sound(_leave_button)
+
+
+## 让提交状态同时控制清空按钮的真实禁用和灰化；拒绝阵容后恢复原样。
+func _sync_lock() -> void:
+	_clear_button.disabled = _locked
+	_clear_button.modulate = Color("#858585") if _locked else Color.WHITE
 
 
 ## 复用原版候选底板的内部空间，超出视口才显示纵向滚动条，按钮仍固定在底板上。
@@ -510,6 +557,7 @@ func _update_hint() -> void:
 ## 使用 [param reason] 显示主机或本地校验结果；空字符串表示成功锁定。
 func respond(reason: String) -> void:
 	_locked = reason.is_empty()
+	_sync_lock()
 	_message = "已锁定，等待对方…" if _locked else reason
 	queue_redraw()
 
@@ -527,6 +575,7 @@ func _submit() -> void:
 			respond(error)
 			return
 	_locked = true
+	_sync_lock()
 	_message = "正在确认…"
 	queue_redraw()
 	submitted.emit(pages.duplicate(true))

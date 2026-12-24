@@ -68,13 +68,12 @@ func setup(rules: LanDefenseRules, defense: bool, choosing: bool, showcase := fa
 		chooser.set_script(null)
 		chooser.position = Vector2(0, 87)
 		# 保留原版底板和基础按钮；启用模仿者时保留单机独立入口与选种弹层，实际逻辑由联机选卡接管。
-		var keep := [&"CancalCardButton", &"TextureButton", &"ReCardButton"] # 仅允许本局所需的控件入树。
+		var keep := [&"CancalCardButton", &"TextureButton"] # 仅允许本局所需的控件入树。
 		if plants and rules.config.allow_imitater:
 			keep.append_array([&"ImitaterBG", &"AllImitaterCard"])
 		for child: Node in chooser.get_children(): # 未启用的单机功能不入树。
 			if child.name not in keep:
 				child.free()
-		chooser.get_node("ReCardButton/Label").text = "离开房间"
 		for child: Node in chooser.get_children(): # 带独立标题的按钮按实际尺寸居中。
 			if child is BaseButton:
 				CAPTION.center(child)

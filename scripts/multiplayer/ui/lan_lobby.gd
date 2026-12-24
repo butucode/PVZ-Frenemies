@@ -44,6 +44,12 @@ var _battle: Node
 @onready var _back: Button = $Board/Back
 ## 建房入口及房主等待区共用的房间设置按钮。
 @onready var _options: Button = $Board/Options
+## 房主席位上方的玩法按钮，仅在已建房且尚未准备时可以打开。
+@onready var _mode_button: Button = $Board/ModeButton
+## 复用原版纸面和石框的独立模式选择页。
+const MODE_PICKER := preload("res://scripts/multiplayer/ui/lan_mode_picker.gd")
+## 选择页由本地房主控制，不接管网络和阵营。
+var _mode_picker: MODE_PICKER
 ## 从单机控制台取出的背景与关闭按钮，独立于个人配置服务。
 var _console: Control
 ## 按房间选项编号索引复选框，每次打开时读取本房间的值。
@@ -69,6 +75,8 @@ func _ready() -> void:
 	_ready_button.pressed.connect(_toggle_ready)
 	_back.pressed.connect(_go_back)
 	_build_console()
+	_build_mode_picker()
+	_mode_button.pressed.connect(_open_mode_picker)
 	_options.pressed.connect(_open_console)
 	%CopyAddress.pressed.connect(_copy_address)
 	_room.room_changed.connect(_refresh)
@@ -122,6 +130,42 @@ func _build_console() -> void:
 	layer.add_child(_console)
 
 
+## 构建一次本地海报页，退出大厅时随场景释放。
+func _build_mode_picker() -> void:
+	_mode_picker = MODE_PICKER.new()
+	_mode_picker.name = "ModePicker"
+	add_child(_mode_picker)
+	_mode_picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_mode_picker.build()
+	_mode_picker.confirmed.connect(_confirm_mode)
+	_mode_picker.cancelled.connect(_close_mode_picker)
+	_mode_picker.hide()
+
+
+## 仅未准备的房主可在已建房阶段选择玩法，客机只能查看同步的房间模式。
+func _open_mode_picker() -> void:
+	if _room.phase != LanRoom.Phase.Waiting or not _room.is_host or not _room.can_edit_options():
+		return
+	$Board.hide()
+	_mode_picker.open(_room.mode_config)
+
+
+## 确认 [param mode_id]。当前只有经典攻防可用，选择相同模式不重置准备或网络状态。
+## 新模式真正可用时再增加配置注册和权威切换协议，不把未实现的预告发给客机。
+func _confirm_mode(mode_id: StringName) -> void:
+	if _room.phase != LanRoom.Phase.Waiting or not _room.is_host or not _room.can_edit_options():
+		_close_mode_picker()
+		return
+	if _room.mode_config != null and mode_id == _room.mode_config.get_mode_id():
+		_close_mode_picker()
+
+
+## 关闭海报选择页，保留房间设置及对方的准备状态。
+func _close_mode_picker() -> void:
+	_mode_picker.hide()
+	$Board.show()
+
+
 ## 每次从房间重新读取开关，重建房间时不会沿用旧复选框的状态。
 func _open_console() -> void:
 	if not _room.can_edit_options():
@@ -164,6 +208,7 @@ func _enter_battle(plant_player_id: int, _zombie_player_id: int) -> void:
 		return
 	_battle = scene.instantiate()
 	_battle.name = "Battle"
+	_mode_picker.hide()
 	$Board.hide()
 	$Lawn.hide()
 	_show_role_reveal(multiplayer.get_unique_id() == plant_player_id)
@@ -343,7 +388,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		if _console.visible:
+		if _mode_picker.visible:
+			_close_mode_picker()
+		elif _console.visible:
 			_close_console()
 		else:
 			_go_back()
@@ -357,7 +404,14 @@ func _refresh() -> void:
 	var connecting := _room.phase == LanRoom.Phase.Connecting
 	_options.visible = _room.phase == LanRoom.Phase.Offline or (_room.is_host and _room.phase == LanRoom.Phase.Waiting)
 	_options.disabled = not _room.can_edit_options()
+	# 仅房主等待区显示海报选择入口，其余状态沿用原来的房间模式文字。
+	_mode_button.visible = _room.is_host and _room.phase == LanRoom.Phase.Waiting
+	_mode_button.disabled = not _room.can_edit_options()
+	$Board/Mode.visible = not _mode_button.visible
+	if _mode_picker.visible and (not _mode_button.visible or _mode_button.disabled):
+		_close_mode_picker()
 	if _room.mode_config != null:
+		_mode_button.text = "%s · %d倍  ▸" % [_room.mode_config.display_name, _room.match_speed]
 		$Board/Mode.text = _room.mode_config.display_name if _room.phase in [LanRoom.Phase.Offline, LanRoom.Phase.Connecting] \
 				else "%s  ·  对局速率 %d 倍" % [_room.mode_config.display_name, _room.match_speed]
 	if _console.visible and _options.disabled:

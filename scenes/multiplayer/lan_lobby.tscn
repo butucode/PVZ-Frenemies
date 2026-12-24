@@ -176,6 +176,18 @@ text = "经典攻防战"
 horizontal_alignment = 1
 vertical_alignment = 1
 
+[node name="ModeButton" type="Button" parent="Board"]
+visible = false
+layout_mode = 0
+offset_left = 255.0
+offset_top = 99.0
+offset_right = 545.0
+offset_bottom = 151.0
+mouse_default_cursor_shape = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 21
+text = "经典攻防战  ▸"
+
 [node name="Setup" type="Control" parent="Board"]
 layout_mode = 1
 anchors_preset = 15
