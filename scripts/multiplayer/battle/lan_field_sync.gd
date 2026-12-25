@@ -10,7 +10,7 @@ enum Slot {
 	X, ## 世界横坐标。
 	Y, ## 世界纵坐标。
 	LANE, ## 零基行号，阳光为 -1。
-	HP, ## 当前总耐久。
+	HP, ## 当前总耐久；阳光为视觉基准面值。
 	MAX_HP, ## 满耐久。
 	ARMOR, ## 僵尸的一类护具耐久；植物此处为场景子节点原始零基列号（与草坪数组方向相反）。
 	ACTION, ## 角色动作位或小推车启动标记。
@@ -353,7 +353,7 @@ func capture() -> PackedInt32Array:
 	for item: Node in _field.suns.get_children():
 		if item is Sun and not item.collected and not item.is_queued_for_deletion():
 			_suns[_id(item)] = item
-			_append(data, item, Kind.Sunlight, item.sun_value, -1)
+			_append(data, item, Kind.Sunlight, item.sun_value, -1, item.get_visual_sun_value())
 	# 金币使用独立局内编号，原版抛物线与被吸取的位置照常同步。
 	_coins.clear()
 	for coin: Node in _field.drop_item_manager.dim_coin.all_drop_coin_parent.get_children():
@@ -722,7 +722,7 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 		var target := point(data, offset) # 当前主机位置。
 		if not _views.has(id) or not is_instance_valid(_views[id]):
 			# 只为首次看到的实体实例化本地视觉节点。
-			var view := _create_view(data[offset + Slot.KIND], data[offset + Slot.TYPE], data[offset + Slot.LANE])
+			var view := _create_view(data[offset + Slot.KIND], data[offset + Slot.TYPE], data[offset + Slot.LANE], data[offset + Slot.HP] if data[offset + Slot.KIND] == Kind.Sunlight else 0)
 			if view == null:
 				continue
 			_views[id] = view
@@ -828,7 +828,7 @@ func interpolate(delta: float) -> void:
 
 
 ## 按 [param kind] 和 [param type_id] 创建 [param lane] 对应的无战斗能力表现，未知类型返回 null。
-func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
+func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0) -> Node2D:
 	# 只从阶段支持的本地角色白名单和固定资源中实例化。
 	var view: Node2D
 	match kind:
@@ -857,7 +857,8 @@ func _create_view(kind: int, type_id: int, lane: int) -> Node2D:
 			view = anchor
 		Kind.Sunlight:
 			view = SceneRegistry.SUN.instantiate()
-			view.sun_value = type_id # 在入树前设置，原版 _ready 按面值计算比例。
+			view.sun_value = type_id # 实际拾取奖励。
+			view.visual_sun_value = sun_visual_value # 按权威原尺寸显示，50 点仍是普通阳光。
 			view.allow_auto_collect = false
 			view.collected = true # 展示寿命由房主快照控制，禁止客机独立消失。
 		Kind.Coin:

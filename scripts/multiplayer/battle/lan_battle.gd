@@ -416,9 +416,9 @@ func _execute(sender: int, action: int, id: int, target: Vector2i, wave: int) ->
 			reason = _rules.collect(sender, item)
 			if reason.is_empty():
 				if sender == LanRoom.HOST_ID:
-					_hud.fly_sun(item.global_position, item.sun_value)
+					_hud.fly_sun(item.global_position, item.sun_value, item.get_visual_sun_value())
 				else:
-					_pickup.rpc_id(sender, _room.match_number, item.global_position, item.sun_value)
+					_pickup.rpc_id(sender, _room.match_number, item.global_position, item.sun_value, item.get_visual_sun_value())
 		LanBattleHUD.Action.Shovel:
 			reason = _rules.shovel(sender, target, id)
 		LanBattleHUD.Action.Cannon:
@@ -462,11 +462,11 @@ func _hear(number: int, sounds: PackedInt32Array) -> void:
 				SoundManager.play_sfx_with_pool(clip, clip == SoundManager.SFXOtherMap[&"plant1"])
 
 
-## [param number] 局的植物方收到拾取确认，从 [param point] 播放 [param value] 面值的阳光飞行动画。
+## [param number] 局的植物方收到拾取确认，从 [param point] 播放 [param value] 实际面值、[param visual_value] 原图形基准的飞行动画。
 @rpc("authority", "call_remote", "reliable")
-func _pickup(number: int, point: Vector2, value: int) -> void:
+func _pickup(number: int, point: Vector2, value: int, visual_value: int) -> void:
 	if number == _room.match_number and _running:
-		_hud.fly_sun(point, value)
+		_hud.fly_sun(point, value, visual_value)
 
 
 ## 只允许房主向暂停申请人转发选出的 [param line]，普通消息无法触发抖动。

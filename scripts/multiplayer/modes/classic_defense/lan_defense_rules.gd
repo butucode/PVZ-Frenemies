@@ -232,7 +232,7 @@ func _has_affordable_deployment() -> bool:
 func start(field: LanFrontField) -> void:
 	_field = field
 	_field.house_breached.connect(_finish.bind(BattleModeBase.Faction.Zombie))
-	_field.begin()
+	_field.begin(config)
 
 
 ## 返回兵种 [param id] 在 [param current] 波经 [param elapsed] 游戏秒后的完整冷却时长；未开放为 0。

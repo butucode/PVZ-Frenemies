@@ -183,12 +183,13 @@ func _request_menu(action: int) -> void:
 
 ## 房主确认后，在植物方从世界位置 [param point] 向阳光槽播放 [param value] 面值的拾取动画。
 ## 仅创建视觉副本，不触发单机的加阳光事件，槽内数值始终来自快照。
-func fly_sun(point: Vector2, value: int) -> void:
+func fly_sun(point: Vector2, value: int, visual_value: int = 0) -> void:
 	if not _plants or _finished():
 		return
 	var sun := SceneRegistry.SUN.instantiate() as Sun # 复用单机旋转和缩放。
 	sun.allow_auto_collect = false
 	sun.collected = true
+	sun.visual_sun_value = visual_value # 飞行演出与地面阳光尺寸相同。
 	sun.init_sun(value, get_viewport().get_canvas_transform() * point)
 	sun.get_node("Button").disabled = true
 	BANK.ignore_input(sun)

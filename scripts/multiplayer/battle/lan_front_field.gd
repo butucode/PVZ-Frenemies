@@ -24,6 +24,8 @@ var _craters_present: Dictionary[Vector2i, bool] = {}
 var match_coins: int = 0
 ## 入树前由战场设置，仅房主创建能参与碰撞和伤害结算的角色。
 var authoritative: bool = false
+## 仅权威前院在开始时绑定经典攻防经济配置，退出场景即释放。
+var _sun_config: ClassicDefenseConfig
 ## 客机冰道的同步区间，行号对应每条冰道的最左坐标和右端坐标。
 var ice_view_ranges: Dictionary[int, Array] = {}
 
@@ -68,8 +70,11 @@ func _ready() -> void:
 	game_item_manager.gim_lawn_mover.remove_meta(&"lan_initial_mowers_static")
 
 
-## 双方加载完毕后由主机启动一次正常攻击、移动和天降阳光。
-func begin() -> void:
+## 双方加载完毕后由主机启动一次正常攻击、移动和天降阳光；[param config] 仅本场经典攻防使用。
+func begin(config: ClassicDefenseConfig = null) -> void:
+	_sun_config = config
+	if config != null:
+		day_suns_manager.configure_sun_intervals(config.first_day_sun_interval, config.repeat_day_sun_interval)
 	main_game_progress = E_MainGameProgress.MAIN_GAME
 	if game_para.is_day_sun:
 		day_suns_manager.start_day_sun()
@@ -105,6 +110,10 @@ func _on_breach(zombie: Zombie000Base) -> void:
 ## 天降和植物产出的 [param item] 均由房主按网络编号结算，不读取本机的自动拾取偏好。
 func _prepare_sun(item: Node) -> void:
 	if item is Sun:
+		# 在入树 ready 前保留原始图形尺寸，仅将真实奖励切换为本局配置。
+		if _sun_config != null:
+			item.visual_sun_value = item.get_visual_sun_value()
+			item.sun_value = _sun_config.sun_reward(item.sun_value)
 		item.allow_auto_collect = false
 		item.get_node("Button").disabled = true
 

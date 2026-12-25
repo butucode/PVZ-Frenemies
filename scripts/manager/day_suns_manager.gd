@@ -17,6 +17,18 @@ class_name DaySunsManagner
 
 @export var sun_y_speed : float = 200
 
+## 本局独立的首枚天降间隔（游戏秒）；为零时保留原单机算法。
+var _first_interval_override := Vector2.ZERO
+## 本局独立的后续天降间隔（游戏秒）；为零时保留原单机算法。
+var _repeat_interval_override := Vector2.ZERO
+
+
+## 仅联机玩法在开始计时前设置本实例。[param first] 与 [param repeat] 均为游戏秒范围。
+## 不写入场景资源或全局数据，也不改变默认单机算法。
+func configure_sun_intervals(first: Vector2, repeat: Vector2) -> void:
+	_first_interval_override = first
+	_repeat_interval_override = repeat
+
 
 func _ready():
 	production_timer.timeout.connect(_on_production_timer_timeout)
@@ -60,6 +72,12 @@ func spawn_sun():
 
 
 func change_production_interval():
+	# 联机模式直接使用独立的秒数范围；首枚以后不再按累计奖励推迟产光。
+	if _first_interval_override.x > 0.0 and _repeat_interval_override.x > 0.0:
+		var interval := _first_interval_override if curr_sun_sum_value == 0 else _repeat_interval_override
+		production_interval = randf_range(interval.x, interval.y) * 100.0
+		production_timer.start(production_interval / 100.0)
+		return
 	var A : float = 10 * curr_sun_sum_value + 425
 		# 下次天降阳光时间
 	if A<950:

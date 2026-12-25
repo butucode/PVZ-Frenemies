@@ -421,7 +421,11 @@ candidates = Array[ExtResource("rule")]([SubResource("Rule_3_Norm"), SubResource
 [resource]
 script = ExtResource("config")
 display_name = "经典攻防战"
-starting_sun = 50
+starting_sun = 100
+normal_sun_value = 50
+small_sun_value = 30
+first_day_sun_interval = Vector2(3, 5)
+repeat_day_sun_interval = Vector2(8, 10)
 lawn_mowers = true
 plant_slots = 10
 plant_pool = Array[int]([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 1001, 1002, 1003])

@@ -6,6 +6,13 @@ var allow_auto_collect: bool = true
 
 @export var sun_value := 25
 
+## 仅本实例的视觉基准面值；0 表示沿用实际面值，单机原有图形尺寸不变。
+var visual_sun_value: int = 0
+
+## 返回用于图形尺寸的原始面值，不参与资源结算。
+func get_visual_sun_value() -> int:
+	return visual_sun_value if visual_sun_value > 0 else sun_value
+
 ## 阳光存在时间
 @export var exist_time:float = 10.0
 var collected := false  # 是否已被点击收集
@@ -13,7 +20,7 @@ var collected := false  # 是否已被点击收集
 var spawn_sun_tween:Tween
 
 func _ready() -> void:
-	_sun_scale(sun_value)
+	_sun_scale(get_visual_sun_value())
 	## 启动一个10秒定时器
 	await get_tree().create_timer(exist_time, false).timeout
 
