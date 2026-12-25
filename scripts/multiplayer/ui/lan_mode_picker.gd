@@ -11,9 +11,9 @@ signal rules_requested(mode_id: StringName)
 ## 复用单机挑战页面的完整纸面与标题石框。
 const PAPER := preload("res://assets/image/ui/ui_level/Challenge_Background.jpg")
 ## 用户确认的经典攻防战独立插画（4:3 原图），不加载战斗资源。
-const CLASSIC_POSTER := preload("res://resources/multiplayer/posters/LanMode_Classic.png")
+const CLASSIC_POSTER := preload("res://assets/frenemies/posters/LanMode_Classic.png")
 ## 僵王博士的海报预告，仅作为美术，不注册未实现玩法。
-const BOSS_POSTER := preload("res://resources/multiplayer/posters/LanMode_Boss.png")
+const BOSS_POSTER := preload("res://assets/frenemies/posters/LanMode_Boss.png")
 ## 卡片、底部文本与原版选项面板的深色文字一致。
 const INK := Color("#51301b")
 ## 石质确认与返回按钮的统一语义配色。

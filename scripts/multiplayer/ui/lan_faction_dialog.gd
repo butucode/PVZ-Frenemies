@@ -2,13 +2,13 @@
 extends RefCounted
 
 ## 植物方生成的向日葵木框，保留完整透明纹理。
-const PLANT_FRAME := preload("res://resources/multiplayer/ui/LanPlantDialog.png")
+const PLANT_FRAME := preload("res://assets/frenemies/ui/LanPlantDialog.png")
 ## 植物方与木框同材质的按钮。
-const PLANT_BUTTON := preload("res://resources/multiplayer/ui/LanPlantButton.png")
+const PLANT_BUTTON := preload("res://assets/frenemies/ui/LanPlantButton.png")
 ## 僵尸方重绘的骷髅墓碑，与植物方尺寸和画风统一。
-const ZOMBIE_FRAME := preload("res://resources/multiplayer/ui/LanZombieDialog.png")
+const ZOMBIE_FRAME := preload("res://assets/frenemies/ui/LanZombieDialog.png")
 ## 僵尸方与重绘墓碑同材质的石质按钮。
-const ZOMBIE_BUTTON := preload("res://resources/multiplayer/ui/LanZombieButton.png")
+const ZOMBIE_BUTTON := preload("res://assets/frenemies/ui/LanZombieButton.png")
 
 
 ## 返回 [param plants] 阵营的完整弹窗纹理。
