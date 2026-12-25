@@ -417,6 +417,9 @@ func _click(point: Vector2) -> void:
 		if not _plants:
 			if not _zombie_can_input():
 				return
+			if not _field.can_deploy_lane(id, target.x):
+				tell("该僵尸不能在此水陆线路部署")
+				return
 			if id == CharacterRegistry.ZombieType.Z014Bobsled and not _field.can_sled(target.x):
 				tell("雪橇需要该行已经有冰道")
 				return
@@ -500,6 +503,8 @@ func _zombie_valid_target(target: Vector2i) -> bool:
 	if target.x < 0 or not _zombie_can_input() or _selected < 0:
 		return false
 	var id := _cards[_selected].content_id # 选中僵尸的注册编号。
+	if not _field.can_deploy_lane(id, target.x):
+		return false
 	if id == CharacterRegistry.ZombieType.Z014Bobsled:
 		return _field.can_sled(target.x)
 	if id == CharacterRegistry.ZombieType.Z021Bungi:
@@ -537,7 +542,11 @@ func _position_preview() -> void:
 		_preview.position = get_viewport().get_canvas_transform() * _field.plant_preview_position(_cards[_selected].content_id, target)
 	else:
 		if not _zombie_lane_only():
-			_preview.position = Vector2(_field.screen_rect(target).get_center().x, _field.zombie_manager.all_zombie_rows[target.x].zombie_create_position.get_global_transform_with_canvas().origin.y)
+			var cell: PlantCell = _field.plant_cell_manager.all_plant_cells[target.x][target.y] # 原版实际目标格（包含屋顶斜面）。
+			var point_world := Vector2(cell.global_position.x + cell.size.x / 2.0, _field.zombie_manager.all_zombie_rows[target.x].zombie_create_position.global_position.y)
+			if is_instance_valid(_field.main_game_slope):
+				point_world.y += _field.main_game_slope.get_all_slope_y(point_world.x)
+			_preview.position = get_viewport().get_canvas_transform() * point_world
 			return
 		var row := _field.zombie_manager.all_zombie_rows[target.x] # 预览和生成都从行右侧入场。
 		_preview.position = row.zombie_create_position.get_global_transform_with_canvas().origin
@@ -577,11 +586,17 @@ func _draw_field() -> void:
 		var target := _field.hit_cell(_pointer, _zombie_lane_only())
 		if _zombie_valid_target(target):
 			# 进攻方禁止自行指定普通僵尸的出生横坐标。
-			var area := _field.screen_rect(target)
-			if _zombie_lane_only():
-				area = area.merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
-			draw_rect(area, Color(1, 1, 0.68, 0.23))
-			draw_rect(area, GOLD, false, 2)
+			if _zombie_lane_only() and is_instance_valid(_field.main_game_slope):
+				for column: int in range(_field.plant_cell_manager.row_col.y): # 斜坡逐格高亮，与点击区域一致。
+					var box := _field.screen_rect(Vector2i(target.x, column)) # 单格边缘。
+					draw_rect(box, Color(1, 1, 0.68, 0.23))
+					draw_rect(box, GOLD, false, 1.5)
+			else:
+				var area := _field.screen_rect(target) # 平地保留原版整条路线描边。
+				if _zombie_lane_only():
+					area = _field.screen_rect(Vector2i(target.x, 0)).merge(_field.screen_rect(Vector2i(target.x, _field.plant_cell_manager.row_col.y - 1)))
+				draw_rect(area, Color(1, 1, 0.68, 0.23))
+				draw_rect(area, GOLD, false, 2)
 
 
 ## [param id] 的剩余可投放次数等于免费库存与可额外购买次数之和。

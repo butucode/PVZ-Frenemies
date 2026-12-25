@@ -111,7 +111,7 @@ func setup(field: LanFrontField, plants: bool) -> void:
 	pause_button.reparent(dialog, false)
 	secondary.reparent(dialog, false)
 	for button: BaseButton in [pause_button, secondary, primary]: # 均沿用原本的基础按钮类型。
-		SKIN.skin_button(button, plants)
+		SKIN.skin_button(button, plants, true) # 窗口内的僵尸按钮使用浅凸立体皮肤，顶栏菜单和植物方不变。
 		button.set_anchors_and_offsets_preset(PRESET_TOP_LEFT)
 	pause_button.get_node("Label").text = "申请暂停"
 	_bind(pause_button, _pause)

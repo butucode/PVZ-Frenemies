@@ -16,7 +16,8 @@ class_name ResourceBodyChange
 @export_node_path("ZombieDropBase") var node_drop:NodePath
 
 
-func update_body(curr_node:Node):
+## 更新 [param curr_node] 对应的精灵状态；[param spawn_drop] 为假时只改变外观，不生成掉落演出。
+func update_body(curr_node:Node, spawn_drop:bool=true):
 	for i in range(sprite_change.size()):
 		var sprite:Sprite2D = curr_node.get_node(sprite_change[i])
 		sprite.texture = sprite_change_texture[i]
@@ -29,7 +30,7 @@ func update_body(curr_node:Node):
 		var node:Node2D = curr_node.get_node(sprite_disappear[i])
 		node.visible = false
 
-	if not node_drop.is_empty():
+	if spawn_drop and not node_drop.is_empty():
 		if curr_node.has_node(node_drop):
 			var drop:ZombieDropBase = curr_node.get_node(node_drop)
 			drop.acitvate_it()

@@ -3,6 +3,10 @@ extends Node
 
 ## 前两波和末波等待进攻期间保持同一条前院音乐时间线。
 const FRONT := preload("res://assets/audio/BGM/front_day.mp3")
+## 所选地图的原版主题；前院仅为默认值。
+var _theme: AudioStream = FRONT
+## 公共地图主题映射。
+const MAPS := preload("res://scripts/multiplayer/resources/lan_map_catalog.gd")
 ## 第三波实际投出首只僵尸时才进入决战曲。
 const FINALE := preload("res://assets/audio/BGM/boss.mp3")
 ## 使用单机「一大波僵尸即将来袭」警报；第二波只继续背景音乐，不另播提示音。
@@ -29,6 +33,11 @@ var _fade: Tween
 var _banner: Tween
 
 
+## 根据 [param id] 加载实际地图原版主题，不改变第三波过渡规则。
+func configure_map(id: int) -> void:
+	_theme = load(ConstLevelData.GameBGMMap[MAPS.bgm(id)]) as AudioStream
+
+
 ## 绑定到普通战斗暂停状态；网络控制器本身不会暂停。
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -42,7 +51,7 @@ func _ready() -> void:
 func present(state: Dictionary, words: UIRemindWord) -> void:
 	var wave: int = state.wave # 从零计数，跳帧时只提示最新波次。
 	if _wave < 0:
-		SoundManager.play_bgm_if_changed(FRONT)
+		SoundManager.play_bgm_if_changed(_theme)
 	if wave > _wave:
 		_wave = wave
 		if wave == 2:
@@ -62,13 +71,13 @@ func present(state: Dictionary, words: UIRemindWord) -> void:
 ## 从前院曲的当前播放位置继续其尾音，主播放器播放决战曲，以免从头重播前院曲。
 func _start_fade() -> void:
 	var lead := SoundManager.bgm_play # 后续奖杯与大厅仍控制同一个全局主播放器。
-	if lead.stream != FRONT or not lead.playing:
+	if _theme == FINALE or lead.stream != _theme or not lead.playing:
 		SoundManager.play_bgm_if_changed(FINALE)
 		return
 	_gain = lead.volume_linear
-	_tail.stream = FRONT
+	_tail.stream = _theme
 	_tail.volume_linear = _gain
-	_tail.play(fposmod(lead.get_playback_position() + AudioServer.get_time_since_last_mix(), FRONT.get_length()))
+	_tail.play(fposmod(lead.get_playback_position() + AudioServer.get_time_since_last_mix(), _theme.get_length()))
 	lead.volume_linear = 0.0
 	SoundManager.play_bgm(FINALE)
 	_fade = create_tween().set_ignore_time_scale(true)
@@ -111,7 +120,7 @@ func stop_music() -> void:
 	if _fade != null:
 		_fade.kill()
 	_finish_fade()
-	if _wave >= 0 and SoundManager.bgm_play.stream in [FRONT, FINALE]:
+	if _wave >= 0 and SoundManager.bgm_play.stream in [_theme, FINALE]:
 		SoundManager.bgm_play.stop()
 
 

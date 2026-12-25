@@ -221,7 +221,7 @@ func _has_affordable_deployment() -> bool:
 			elif id == CharacterRegistry.ZombieType.Z021Bungi:
 				for lane: int in range(_field.plant_cell_manager.row_col.x): # 蹦极必须有可偷取的格。
 					for column: int in range(_field.plant_cell_manager.row_col.y): # 逐格检查真实目标。
-						if _field.has_bungi_target(Vector2i(lane, column)):
+						if _field.can_deploy_lane(id, lane) and _field.has_bungi_target(Vector2i(lane, column)):
 							return true
 			else:
 				return true

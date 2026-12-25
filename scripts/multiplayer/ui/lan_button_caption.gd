@@ -3,6 +3,10 @@ extends RefCounted
 
 ## 大厅「创建房间」使用的方正少儿字体；联机复用单机弹窗时只覆盖文字，不改原美术和单机主题。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
+## 仅供房主的玩法及地图选择入口使用的金边绿色按钮。
+const ROOM_SELECTOR_ART := preload("res://assets/frenemies/ui/LanRoomSelectorButton.png")
+## 凸起石钮正文避开底边的逻辑像素标记，仅联机僵尸阵营弹窗使用。
+const FACE_FOOT_KEY := &"lan_button_face_foot"
 ## 按钮语义，独立于按钮类型、显示文案和网络状态。
 enum Role { Secondary, Primary, Danger }
 ## 普通操作的浅金色文字。
@@ -43,6 +47,24 @@ static func apply_style(button: BaseButton, pixels: int = 22, role: Role = Role.
 	# BaseButton 的普通视觉状态变化和代码设置 disabled 都触发重绘；统一由实际绘制状态同步颜色。
 	button.draw.connect(_refresh_color.bind(button, caption))
 	set_role(button, role)
+
+
+## 为房主的普通 [param button] 设置专用选择皮肤，不替换点击信号或普通石钮主题。[br]
+## 悬停、按下和锁定分别提亮、压暗及灰显；按下时文字轻微下移。
+static func skin_room_selector(button: Button) -> void:
+	var colors := {&"normal": Color.WHITE, &"hover": Color(1.12, 1.12, 1.07),
+		&"pressed": Color(0.87, 0.87, 0.83), &"hover_pressed": Color(0.87, 0.87, 0.83),
+		&"disabled": Color(0.52, 0.52, 0.52), &"focus": Color.WHITE} # 使用同一美术，状态只改变颜色。
+	for state: StringName in colors: # 局部主题覆盖，不影响旁边的玩法说明按钮。
+		var style := StyleBoxTexture.new() # 每种状态独立资源，避免改变其他按钮。
+		style.texture = ROOM_SELECTOR_ART
+		style.modulate_color = colors[state]
+		var pressed := state in [&"pressed", &"hover_pressed"] # 按下时正文向下两个像素。
+		style.set_content_margin(SIDE_LEFT, 12.0)
+		style.set_content_margin(SIDE_RIGHT, 12.0)
+		style.set_content_margin(SIDE_TOP, 7.0 if pressed else 5.0)
+		style.set_content_margin(SIDE_BOTTOM, 7.0 if pressed else 9.0)
+		button.add_theme_stylebox_override(state, style)
 
 
 ## 返回 [param role] 的普通状态颜色，未知语义回退到浅金色。
@@ -96,6 +118,10 @@ static func center(button: BaseButton) -> void:
 	if caption == null:
 		return
 	caption.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var foot := float(button.get_meta(FACE_FOOT_KEY, 0.0)) # 旧按钮无底部偏移，新石钮文字对齐凸起的顶面。
+	if foot > 0.0:
+		caption.offset_top = 2.0
+		caption.offset_bottom = -foot
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE

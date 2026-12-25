@@ -8,6 +8,12 @@ signal house_breached
 signal zombie_fell(zombie: Zombie000Base)
 ## [param plant] 的原生爆炸组件实际触发，铲除和未出土的雷不会误报。
 signal detonated(plant: Plant000Base)
+## 初始地图场景物件全部创建后通知房主开始演出。
+signal scenery_loaded
+## 初始墓碑等异步地形是否已经建立。
+var scenery_ready := false
+## 客机墓碑在当前快照中存在的格子。
+var _tombstones_present: Dictionary[Vector2i, bool] = {}
 
 ## 最后一只敌人倒下的世界位置，极端情况下以草坪中央作为初始值。
 var last_fall := Vector2(400, 315)
@@ -45,6 +51,8 @@ func _ready() -> void:
 	hand_manager.process_mode = Node.PROCESS_MODE_DISABLED
 	detect_component_global.disable_component(ComponentNormBase.E_IsEnableFactor.Global)
 	background_manager.init_manager()
+	# 原版初始化规范列编号；两端以真实数组坐标为唯一列号，避免屋顶坑洞等用反列。
+	plant_cell_manager.tomb_stone_manager.init_tomb_stone_manager(game_para)
 	# 金盏花和吸金磁使用本局金币，单机花园植物、银行及关卡进度仍与联机隔离。
 	EventBus.unsubscribe("create_garden_plant", drop_item_manager.dim_garden_plant.create_garden_plant)
 	var coins: Node2D = drop_item_manager.dim_coin.all_drop_coin_parent # 金币需要与草坪共用世界坐标及暂停时钟。
@@ -55,6 +63,8 @@ func _ready() -> void:
 	for row: ZombieRow in zombie_manager.all_zombie_rows: # 终局只冻结逻辑，已经抛出的部件可继续落地。
 		row.child_entered_tree.connect(_keep_effect)
 	if not authoritative:
+		scenery_ready = true
+		scenery_loaded.emit()
 		return
 	EventBus.subscribe("zombie_go_home", _on_breach)
 	suns.child_entered_tree.connect(_prepare_sun)
@@ -68,6 +78,12 @@ func _ready() -> void:
 	game_item_manager.gim_lawn_mover.set_meta(&"lan_initial_mowers_static", true)
 	game_item_manager.init_manager()
 	game_item_manager.gim_lawn_mover.remove_meta(&"lan_initial_mowers_static")
+	if game_para.is_have_tombston and game_para.init_tombstone_num > 0:
+		await plant_cell_manager.tomb_stone_manager.create_tombstone(game_para.init_tombstone_num)
+		# 首帧场景演出必须包含已完全升起的墓碑，避免客机初次看到地下墓碑。
+		await get_tree().create_timer(1.2, false).timeout
+	scenery_ready = true
+	scenery_loaded.emit()
 
 
 ## 双方加载完毕后由主机启动一次正常攻击、移动和天降阳光；[param config] 仅本场经典攻防使用。
@@ -78,6 +94,8 @@ func begin(config: ClassicDefenseConfig = null) -> void:
 	main_game_progress = E_MainGameProgress.MAIN_GAME
 	if game_para.is_day_sun:
 		day_suns_manager.start_day_sun()
+	if authoritative and is_instance_valid(background_manager.fog):
+		background_manager.fog.start_round()
 
 
 ## [param effect] 是已经脱离战斗的特效。跟随全局暂停，终局冻结草坪时仍可播放。
@@ -242,6 +260,7 @@ func plant_preview_position(plant_type: int, index: Vector2i) -> Vector2:
 func reset_plant_views() -> void:
 	plant_views.clear()
 	_craters_present.clear()
+	_tombstones_present.clear()
 	for row: Array in plant_cell_manager.all_plant_cells: # 恢复空白草坪，再按本帧重复填入。
 		for cell: PlantCell in row:
 			for layer: int in cell.plant_in_cell:
@@ -267,7 +286,8 @@ func mirror_plant(index: Vector2i, layer: int, plant: Plant000Base) -> void:
 
 
 ## 镜像 [param index] 的原始条件、[param can_plant] 和 [param crater_stage]（0 无，1/2 两阶段）。
-func mirror_cell_state(index: Vector2i, condition: int, can_plant: bool, crater_stage: int) -> void:
+## [param tombstone_frame] 为0表示无墓碑，其余为原版贴图帧编号加1；[param tomb_mask]、[param tomb_y]、[param mound_y] 为原版动画位置。
+func mirror_cell_state(index: Vector2i, condition: int, can_plant: bool, crater_stage: int, tombstone_frame: int = 0, tomb_mask: float = 0.0, tomb_y: float = 0.0, mound_y: float = 0.0) -> void:
 	if not valid_cell(index):
 		return
 	var cell: PlantCell = plant_cell_manager.all_plant_cells[index.x][index.y] # 无碰撞和单机生成行为。
@@ -276,14 +296,27 @@ func mirror_cell_state(index: Vector2i, condition: int, can_plant: bool, crater_
 	if crater_stage > 0:
 		_craters_present[index] = true
 		if not crater_views.has(index):
-			var crater := SceneRegistry.DOOM_SHROOM_CRATER.instantiate() as Node2D # 仅保留原版白天坑洞贴图。
+			var crater := SceneRegistry.DOOM_SHROOM_CRATER.instantiate() as Node2D # 仅保留原版对应地形的坑洞贴图。
 			crater.set_script(null)
 			cell.add_child(crater)
 			crater_views[index] = crater
-		var art: Node2D = crater_views[index].get_child(0) # 白天前院的坑洞组。
+		var art: Node2D = crater_views[index].get_child(cell._get_crater_type()) # 原版地图对应坑洞组。
 		art.visible = true
 		art.get_child(0).visible = crater_stage == 1
 		art.get_child(1).visible = crater_stage == 2
+	if tombstone_frame > 0:
+		_tombstones_present[index] = true
+		if not is_instance_valid(cell.tombstone):
+			cell.tombstone = SceneRegistry.TOMBSTONE.instantiate()
+			cell.tombstone.set_meta(&"lan_mirror", true)
+			cell.tombstone.init_tombstone(cell)
+			cell.add_child(cell.tombstone)
+			cell.tombstone.position = Vector2(cell.size.x / 2.0, cell.size.y)
+		cell.tombstone.tombstone.frame = tombstone_frame - 1
+		cell.tombstone.mound.frame = tombstone_frame - 1
+		cell.tombstone.tombstone_mask.position.y = tomb_mask
+		cell.tombstone.tombstone.position.y = tomb_y
+		cell.tombstone.mound.position.y = mound_y
 
 
 ## 移除已经从最新快照消失的客机坑洞。
@@ -292,6 +325,11 @@ func finish_plant_views() -> void:
 		if not _craters_present.has(index):
 			crater_views[index].queue_free()
 			crater_views.erase(index)
+	for row: Array in plant_cell_manager.all_plant_cells: # 移除已被墓碑吞噬者清理的镜像。
+		for cell: PlantCell in row:
+			if is_instance_valid(cell.tombstone) and not _tombstones_present.has(cell.row_col):
+				cell.tombstone.queue_free()
+				cell.tombstone = null
 
 
 ## 依据本机格子中的 [param source] 玉米炮和 [param target] 目标格，主机只在充能完成时开炮。
@@ -309,7 +347,7 @@ func fire_cannon(source: Vector2i, target: Vector2i) -> bool:
 ## [param lane] 为目标行；[param column] 仅蹦极僵尸需要合法目标列，其他角色仍在行右侧入场。
 ## 雪橇必须有可滑行冰道；生成失败不消耗兵种冷却或名额。
 func deploy(zombie_type: CharacterRegistry.ZombieType, lane: int, column: int = -1) -> bool:
-	if not authoritative or not zombie_manager.can_spawn_skill_zombie(zombie_type, lane):
+	if not authoritative or not can_deploy_lane(zombie_type, lane):
 		return false
 	if zombie_type == CharacterRegistry.ZombieType.Z021Bungi:
 		var target := Vector2i(lane, column) # 目标格的权威数组下标。
@@ -368,20 +406,26 @@ func screen_rect(index: Vector2i) -> Rect2:
 	return cell.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, cell.size)
 
 
+## [param zombie_type] 能否从 [param lane] 出生，两端共享原生水陆判定。
+func can_deploy_lane(zombie_type: int, lane: int) -> bool:
+	return zombie_manager.can_spawn_skill_zombie(zombie_type, lane)
+
+
 ## 将 [param point] 屏幕坐标映射到草坪，僵尸方 [param lane_only] 可以点击整行，未命中返回负行列。
 func hit_cell(point: Vector2, lane_only: bool) -> Vector2i:
-	# 按场景实际行高判断，保留相邻行之间的边界。
+	# 完整匹配实际格子矩形，屋顶斜坡各列并非同一高度。
 	for lane: int in range(plant_cell_manager.row_col.x):
-		# 首个格子确定这一行的纵向范围。
-		var row_rect := screen_rect(Vector2i(lane, 0))
-		if point.y < row_rect.position.y or point.y >= row_rect.end.y:
-			continue
-		if lane_only:
-			return Vector2i(lane, 0)
-		# 列顺序使用草坪管理器的数组索引，两端相同。
 		for column: int in range(plant_cell_manager.row_col.y):
 			if screen_rect(Vector2i(lane, column)).has_point(point):
 				return Vector2i(lane, column)
+	if lane_only:
+		# 草坪外沿仍可选择对应行，屋顶左右两侧分别取真实边缘格子的高度。
+		for lane: int in range(plant_cell_manager.row_col.x):
+			var first := screen_rect(Vector2i(lane, 0)) # 屋顶斜坡的左端。
+			var last := screen_rect(Vector2i(lane, plant_cell_manager.row_col.y - 1)) # 右端。
+			var edge := first if point.x < first.position.x else last # 只用于两侧草坪外部。
+			if (point.x < first.position.x or point.x >= last.end.x) and point.y >= edge.position.y and point.y < edge.end.y:
+				return Vector2i(lane, 0)
 	return Vector2i(-1, -1)
 
 

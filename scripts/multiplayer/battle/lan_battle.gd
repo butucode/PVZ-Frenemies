@@ -25,8 +25,8 @@ var _first_mower_wave := -1
 var _first_mower_lane := -1
 ## 发给客机用于插值的本局累计战斗秒数，暂停时不增加。
 var _elapsed := 0.0
-## 继承单机前院布局的专用场景，切换时保留大厅子树和网络接口。
-const FIELD_SCENE := preload("res://scenes/multiplayer/lan_front_field.tscn")
+## 公共地图元数据。
+const MAPS := preload("res://scripts/multiplayer/resources/lan_map_catalog.gd")
 ## 预加载选卡脚本，进入战场前就能解析完整的界面依赖。
 const PICKER := preload("res://scripts/multiplayer/ui/lan_loadout_panel.gd")
 ## 开场展示只读取双方已经确认的卡片编号。
@@ -121,9 +121,11 @@ func _ready() -> void:
 	_wave_music = WAVE_MUSIC.new()
 	add_child(_wave_music)
 	# 房主从本局参数副本取值，客机使用握手通过的本地参数。
-	var config := _room.mode_config as ClassicDefenseConfig
+	var config := _room.mode_config.duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as ClassicDefenseConfig
 	if _room.is_host:
 		config = (_room.active_match as ClassicDefenseMode).get_config()
+	config.map_id = _room.active_map_id
+	_wave_music.configure_map(config.map_id)
 	_rules = LanDefenseRules.new(config)
 	_hud.hide()
 	_hud.set_process_input(false)
@@ -181,18 +183,16 @@ func _answer(reason: String) -> void:
 func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 	if _field != null or number != _room.match_number:
 		return
-	print("[LAN] 双方阵容已锁定，正在加载前院")
+	print("[LAN] 双方阵容已锁定，正在加载", MAPS.title(_room.active_map_id))
 	_rules.remember(true, plants)
 	_rules.remember(false, zombies)
-	_field = FIELD_SCENE.instantiate()
+	_field = MAPS.field_scene(_room.active_map_id).instantiate()
 	_field.process_mode = Node.PROCESS_MODE_PAUSABLE
 	_field.authoritative = _room.is_host
 	if _room.is_host:
 		_field.game_para = _room.active_match.create_level_data()
 	else:
-		_field.game_para = ResourceLevelData.new()
-		_field.game_para.game_BG = ConstLevelData.GameBg.FrontDay
-		_field.game_para.monster_mode = ConstLevelData.E_MonsterMode.Null
+		_field.game_para = _rules.config.create_map_level_data()
 		_field.game_para.is_zombie_can_home = false
 	add_child(_field)
 	for bank: Dictionary in [SoundManager.SFXCharacterMap, SoundManager.SFXBeAttackMap, SoundManager.SFXBulletMap]: # 不同步菜单和结算音效。
@@ -201,7 +201,7 @@ func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 				# 碾压肢体声随两端的原版动作各自触发，无需再次转发。
 				if clip != null and clip != SoundManager.SFXCharacterMap[&"limbs_pop"] and not _sounds.has(clip):
 					_sounds.append(clip)
-	for option: StringName in [&"plant2", &"lawnmower", &"plant1"]: # 铲除、小推车及操作者专属的成功部署音效。
+	for option: StringName in [&"plant2", &"lawnmower", &"plant1", &"pool_cleaner", &"zombie_entering_water"]: # 铲除、原版清洁车与入水音效、操作者专属部署音效。
 		_sounds.append(SoundManager.SFXOtherMap[option])
 	if _room.is_host:
 		SoundManager.sfx_played.connect(_remember_sound)
@@ -223,7 +223,13 @@ func _begin_loading(number: int, plants: Array, zombies: Array) -> void:
 func _loaded(number: int) -> void:
 	if not _room.is_host or _field == null or _opening or number != _room.match_number or multiplayer.get_remote_sender_id() != _room.guest_id:
 		return
-	var scenery := _sync.capture() # 仅有开局时静止的小推车等场地物件，无玩家投放数据。
+	if not _field.scenery_ready:
+		await _field.scenery_loaded
+	if not is_inside_tree() or number != _room.match_number or _opening:
+		return
+	var scenery := _sync.capture() # 开局小车、墓碑和迷雾初态，没有玩家投放数据。
+	if not _sync.capture_completed() or scenery.size() % LanFieldSync.Slot.SIZE != 0:
+		return # 不完整的地形不可作为有效开场发布。
 	_start_intro.rpc_id(_room.guest_id, number, scenery)
 	_start_intro(number, scenery)
 
@@ -231,7 +237,7 @@ func _loaded(number: int) -> void:
 ## 以静态场地 [param scenery] 播放 [param number] 局开场，期间没有可操作的卡槽或运行中的战斗时钟。
 @rpc("authority", "call_remote", "reliable")
 func _start_intro(number: int, scenery: PackedInt32Array) -> void:
-	if _field == null or _opening or number != _room.match_number:
+	if _field == null or _opening or number != _room.match_number or scenery.size() % LanFieldSync.Slot.SIZE != 0:
 		return
 	_opening = true
 	if not _room.is_host:
@@ -520,11 +526,9 @@ func _publish(confirmed: bool) -> void:
 	state.pause_id = _pause_id
 	state.elapsed = _elapsed
 	var entities := _sync.capture() # 本帧全部可见实体的定长记录。
-	var effects := _sync.take_effects() # 同一批次只在一个可靠消息中发送。
-	if not effects.is_empty():
-		state.effects = effects
-		confirmed = true
-	if state.phase == LanDefenseRules.Phase.Finished:
+	if not _sync.capture_completed():
+		return # 采集中断的默认空数组不是合法空场，也不消费尚未发送的演出事件。
+	if state.get("phase", -1) == LanDefenseRules.Phase.Finished:
 		state.first_mower_wave = _first_mower_wave
 		state.first_mower_lane = _first_mower_lane
 		state.remaining_mowers = 0
@@ -536,6 +540,16 @@ func _publish(confirmed: bool) -> void:
 			state.intruder = _field.intruder.get_meta(LanFieldSync.ID_KEY, 0)
 			state.intruder_type = _field.intruder.zombie_type
 			state.intruder_lane = _field.intruder.lane
+	if not _valid_snapshot_payload(state, entities):
+		return # 非完整规则或非定长实体数据不得离开权威端。
+	if _sync.take_magnet_change():
+		confirmed = true # 磁吸物首次出现和消化/移除不可依赖偶然收到的普通帧。
+	var effects := _sync.take_effects() # 同一批次只在一个可靠消息中发送。
+	if not effects.is_empty():
+		state.effects = effects
+		if not _valid_snapshot_payload(state, entities):
+			return
+		confirmed = true
 	if not _pending_sounds.is_empty():
 		_hear.rpc_id(_room.guest_id, _room.match_number, _pending_sounds)
 		_pending_sounds.clear()
@@ -557,9 +571,52 @@ func _publish(confirmed: bool) -> void:
 	_show(state, entities)
 
 
+## 检查 [param state] 的现有协议必需字段、类型与波次边界，以及 [param entities] 的定长结构。[br]
+## 完整空棋盘是合法数据；字段缺失、非有限时钟或不完整记录则不得刷新、清空或触发旧演出。
+static func _valid_snapshot_payload(state: Dictionary, entities: PackedInt32Array) -> bool:
+	if entities.size() % LanFieldSync.Slot.SIZE != 0:
+		return false
+	for key: String in ["match_number", "pause_id", "phase", "wave", "quota", "sun", "alive", "winner", "coins"]: # 规则快照与网络控制的整数必需字段。
+		if not state.get(key) is int:
+			return false
+	for key: String in ["seconds", "wave_elapsed", "elapsed"]: # 时钟必须是有限、非负的游戏秒。
+		var value: Variant = state.get(key)
+		if not (value is int or value is float) or not is_finite(float(value)) or float(value) < 0.0:
+			return false
+	for key: String in ["plants", "zombies", "plant_costs", "deployed", "stock_used"]: # 卡槽、冷却、费用及库存的必需映射。
+		if not state.get(key) is Dictionary:
+			return false
+	if not state.get("used") is PackedInt32Array or state.used.size() != ClassicDefenseConfig.WAVE_COUNT or not state.get("surrendered") is bool:
+		return false
+	if state.wave < 0 or state.wave >= state.used.size() or state.phase not in [LanDefenseRules.Phase.Preparing, LanDefenseRules.Phase.Deploying, LanDefenseRules.Phase.Clearing, LanDefenseRules.Phase.Finished]:
+		return false
+	if state.winner not in [BattleModeBase.Faction.None, BattleModeBase.Faction.Plant, BattleModeBase.Faction.Zombie]:
+		return false
+	if state.phase == LanDefenseRules.Phase.Finished:
+		if not state.get("fall") is Vector2 or not state.fall.is_finite():
+			return false
+		for key: String in ["first_mower_wave", "first_mower_lane", "remaining_mowers"]: # 终局统计同一权威帧产生。
+			if not state.get(key) is int:
+				return false
+	if state.has("effects"):
+		if not state.effects is Array:
+			return false
+		for event: Variant in state.effects: # 可靠消息的爆炸或死亡须是已有协议允许的基本记录。
+			if not event is Array or event.size() < 5 or not event[0] is int or not event[1] is int or not event[2] is int or not event[3] is int or not event[4] is Vector2 or not event[4].is_finite():
+				return false
+			if event[0] == LanFieldSync.Kind.Zombie:
+				if event.size() < 7 or not event[5] is int or not event[6] is int or (event.size() > 7 and not event[7] is bool):
+					return false
+			elif event[0] != LanFieldSync.Kind.Plant:
+				return false
+	return true
+
+
 ## 接收可靠帧 [param serial]，其中 [param state] 包含阶段与胜负，[param entities] 为对应实体。
 @rpc("authority", "call_remote", "reliable")
 func _confirm(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
+	if not _valid_snapshot_payload(state, entities):
+		return # 无效消息不可先执行死亡或爆炸再丢弃位置帧。
 	# 位置快照即便被更新的普通帧超越，同一可靠通道中的一次性演出仍需按序播放。
 	if not _ended and _sync != null and state.match_number == _room.match_number and state.has("effects"):
 		_sync.replay(state.effects)
@@ -602,8 +659,8 @@ func _update(number: int, serial: int, index: int, count: int, size_bytes: int, 
 
 ## 客机按单调序号 [param serial] 应用完整的 [param state] 和 [param entities]，忽略晚到的旧帧。
 func _receive(serial: int, state: Dictionary, entities: PackedInt32Array) -> void:
-	if _room.is_host or _ended or _field == null or state.match_number != _room.match_number \
-			or serial <= _frame or entities.size() % LanFieldSync.Slot.SIZE != 0:
+	if _room.is_host or _ended or _field == null or serial <= _frame or not _valid_snapshot_payload(state, entities) \
+			or state.match_number != _room.match_number:
 		return
 	_last_packet_usec = Time.get_ticks_usec()
 	_start_clock()

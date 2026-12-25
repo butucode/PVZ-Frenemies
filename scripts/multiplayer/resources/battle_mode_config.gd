@@ -3,6 +3,11 @@
 extends Resource
 class_name BattleModeConfig
 
+## 所有玩法共享的地图表。
+const MAPS := preload("res://scripts/multiplayer/resources/lan_map_catalog.gd")
+## 本局地图；不是平衡资源的可持久化属性，也不接受客机决定。
+var map_id: int = MAPS.DEFAULT
+
 ## 供房间界面显示的模式名称，可随配置调整，不作为模式标识。
 @export var display_name: String
 
@@ -25,6 +30,18 @@ func get_rulebook() -> Dictionary:
 	return {}
 
 
+## 依据房间选择 [param choice] 生成说明；随机地图在开局揭晓。
+func get_rulebook_for_map(choice: int) -> Dictionary:
+	var copy := duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as BattleModeConfig # 只修改说明副本。
+	copy.map_id = choice
+	return copy.get_rulebook()
+
+
+## 以本局地形构建独立的原版关卡数据，玩法在此基础上追加本局规则。
+func create_map_level_data() -> ResourceLevelData:
+	return MAPS.create_level(map_id)
+
+
 ## 返回配置中的全部问题；空数组表示可以创建对局。子类应保留公共检查。
 func validate() -> PackedStringArray:
 	# 收集可在创建房间前一次展示的配置错误。
@@ -38,17 +55,22 @@ func validate() -> PackedStringArray:
 
 ## 为房间中的 [param first_player_id] 和 [param second_player_id] 创建一局对战。[br]
 ## 仅主机调用；两个编号须为不同的正整数。编号或配置无效时报错并返回 null。
-func create_match(first_player_id: int, second_player_id: int) -> BattleModeBase:
+## [param selected_map] 必须为已由房主锁定的具体地图。
+func create_match(first_player_id: int, second_player_id: int, selected_map: int = MAPS.DEFAULT) -> BattleModeBase:
 	if first_player_id <= 0 or second_player_id <= 0 or first_player_id == second_player_id:
 		push_error("双人对战需要两个不同的正整数玩家编号。")
 		return null
 	# 在分配阵营前拒绝不完整的规则，避免双方拿到无法开战的卡池。
-	var errors := validate()
+	var snapshot := duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as BattleModeConfig # 独立对局模板。
+	if not MAPS.concrete_valid(selected_map):
+		push_error("未锁定有效地图。")
+		return null
+	snapshot.map_id = selected_map
+	var errors := snapshot.validate()
 	if not errors.is_empty():
 		push_error("对战配置无效：\n" + "\n".join(errors))
 		return null
 	# 连同数组中的外部子资源一起复制，编辑模板或开始下一局都不会更改本局规则。
-	var snapshot := duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as BattleModeConfig
 	return snapshot._create_mode(first_player_id, second_player_id)
 
 

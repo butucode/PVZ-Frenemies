@@ -73,6 +73,13 @@ var _rulebook: RULEBOOK
 const MODE_PICKER := preload("res://scripts/multiplayer/ui/lan_mode_picker.gd")
 ## 选择页由本地房主控制，不接管网络和阵营。
 var _mode_picker: MODE_PICKER
+## 独立地图选择页，所有当前和未来玩法共用。
+const MAP_PICKER := preload("res://scripts/multiplayer/ui/lan_map_picker.gd")
+## 等待房间中的地图按钮与客机只读标签。
+var _map_button: Button
+var _map_label: Label
+## 当前房主的地图选择层。
+var _map_picker: MAP_PICKER
 ## 从单机控制台取出的背景与关闭按钮，独立于个人配置服务。
 var _console: Control
 ## 按房间选项编号索引复选框，每次打开时读取本房间的值。
@@ -83,8 +90,20 @@ var _speed_slider: HSlider
 var _speed_label: Label
 ## 阵营揭晓只覆盖本地视口，不改变 Battle 的 RPC 节点生命周期。
 var _role_layer: CanvasLayer
-## 当前揭晓的淡入淡出动画；断线或再战时必须先终止。
+## 当前抽签、定格和淡出共用的动画；断线或再战时必须先终止。
 var _role_tween: Tween
+## 抽签每次切换的真实秒间隔，从快到慢，总计1.46秒；最后一次切换锁定权威阵营。
+const ROLE_DRAW_INTERVALS := [0.075, 0.081, 0.089, 0.100, 0.115, 0.135, 0.160, 0.190, 0.230, 0.285]
+## 定格后提供完整阅读时间（实秒），不随房间战斗倍速改变。
+const ROLE_RESULT_HOLD := 1.5
+## 原有按钮短提示音（58毫秒）；独立播放以避免25帧音效池去重。
+const ROLE_DRAW_TICK := preload("res://assets/audio/SFX/button/bleep.ogg")
+## 最终定格时的原有按钮确认声（719毫秒）。
+const ROLE_DRAW_CONFIRM := preload("res://assets/audio/SFX/button/buttonclick.ogg")
+## 抽签层生命周期内唯一的SFX声源；逐次切换，避免叠播或退出后拖尾。
+var _role_audio: AudioStreamPlayer
+## 下一拍最早触发的系统单调时钟（毫秒），防止首次载入的大帧间隔压缩音效。
+var _role_next_draw_at := 0
 ## 复用单机确认窗口，不让原场景的延迟回调接管退出流程。
 const LEAVE_DIALOG := preload("res://scenes/ui/dialog_confirm.tscn")
 ## 原版可变按钮标题全幅居中工具。
@@ -107,6 +126,8 @@ func _ready() -> void:
 		CAPTION.set_role(button, CAPTION.Role.Primary)
 	for button: Button in [_back, _options, _mode_button, _rules_button, %CopyAddress, %Advanced, %BrowseRefresh, %BrowseAdvanced]:
 		CAPTION.set_role(button, CAPTION.Role.Secondary)
+	CAPTION.skin_room_selector(_mode_button)
+	_mode_button.add_theme_font_size_override("font_size", 18)
 	_port.text = str(LanRoom.DEFAULT_PORT)
 	_fill_addresses()
 	_discovery = DISCOVERY.new()
@@ -127,6 +148,7 @@ func _ready() -> void:
 	_back.pressed.connect(_go_back)
 	_build_console()
 	_build_mode_picker()
+	_build_map_picker()
 	_build_rulebook()
 	_build_leave_dialog()
 	_mode_button.pressed.connect(_open_mode_picker)
@@ -206,6 +228,59 @@ func _build_mode_picker() -> void:
 	_mode_picker.hide()
 
 
+## 构建对称的地图入口和独立预览层；只复制大厅控件样式。
+func _build_map_picker() -> void:
+	_map_button = Button.new()
+	_map_button.name = "MapButton"
+	$Board.add_child(_map_button)
+	_map_button.position = Vector2(344, 99)
+	_map_button.size = Vector2(246, 52)
+	_map_button.focus_mode = Control.FOCUS_NONE
+	_map_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_map_button.add_theme_font_size_override("font_size", 20)
+	CAPTION.set_role(_map_button, CAPTION.Role.Secondary)
+	CAPTION.skin_room_selector(_map_button)
+	_map_button.pressed.connect(_open_map_picker)
+	_map_label = Label.new()
+	_map_label.name = "MapLabel"
+	$Board.add_child(_map_label)
+	_map_label.position = _map_button.position
+	_map_label.size = _map_button.size
+	_map_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_map_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_map_label.add_theme_font_size_override("font_size", 20)
+	_map_label.add_theme_color_override("font_color", Color("#49311f"))
+	_map_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_picker = MAP_PICKER.new()
+	_map_picker.name = "MapPicker"
+	add_child(_map_picker)
+	_map_picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_map_picker.build()
+	_map_picker.confirmed.connect(_confirm_map)
+	_map_picker.cancelled.connect(_close_map_picker)
+	_map_picker.hide()
+
+
+## 未准备的房主可独立选择地图，不改变玩法。
+func _open_map_picker() -> void:
+	if _room.phase != LanRoom.Phase.Waiting or not _room.is_host or not _room.can_edit_options():
+		return
+	$Board.hide()
+	_map_picker.open(_room.map_choice)
+
+
+## 提交 [param choice] 前再次检查房间权限。
+func _confirm_map(choice: int) -> void:
+	_room.set_map_choice(choice)
+	_close_map_picker()
+
+
+## 关闭地图选择层，不改变已准备状态。
+func _close_map_picker() -> void:
+	_map_picker.hide()
+	$Board.show()
+
+
 ## 构建高于大厅和海报选择页的本地说明层，开局时自动撤下。
 func _build_rulebook() -> void:
 	var layer := CanvasLayer.new() # 独立纸面覆盖全部原有操作，低于阵营揭晓和离房确认。
@@ -224,7 +299,7 @@ func _build_rulebook() -> void:
 func _open_rulebook() -> void:
 	if _room.phase != LanRoom.Phase.Waiting or _room.mode_config == null:
 		return
-	_rulebook.open(_room.mode_config.get_rulebook())
+	_rulebook.open(_room.mode_config.get_rulebook_for_map(_room.map_choice))
 
 
 ## 海报页按 [param mode_id] 查阅当前已注册模式，仅本地读取说明。
@@ -326,7 +401,7 @@ func _skin_leave_dialog() -> void:
 	background.texture = SKIN.board(plants)
 	panel.add_theme_stylebox_override("panel", background)
 	for button: BaseButton in [panel.get_node("confirm"), panel.get_node("cancel")]: # 两个操作沿用相同阵营按钮美术。
-		SKIN.skin_button(button, plants)
+		SKIN.skin_button(button, plants, _room.plant_id != 0) # 未分配阵营仍沿用旧皮肤，仅实际僵尸方弹窗使用凸起按钮。
 
 
 ## 返回当前房间/局号/对方编号，任何一项变化后旧确认窗口失效。
@@ -429,13 +504,14 @@ func _enter_battle(plant_player_id: int, _zombie_player_id: int) -> void:
 	if _battle.has_signal("selection_closed"):
 		_battle.connect("selection_closed", _close_leave_dialog)
 	_mode_picker.hide()
+	_map_picker.hide()
 	$Board.hide()
 	$Lawn.hide()
 	_show_role_reveal(multiplayer.get_unique_id() == plant_player_id)
 	add_child(_battle)
 
 
-## 展示 [param plants] 所代表的本机阵营。在选卡层之上临时覆盖草坪背景、阵营文字和过渡，不参与 RPC 或双方确认流程。
+## 以本地动画揭晓 [param plants] 所代表的房主权威结果。在选卡层之上临时覆盖地图、抽签和定格，不参与 RPC 或重新随机。
 func _show_role_reveal(plants: bool) -> void:
 	_clear_role_reveal()
 	_role_layer = CanvasLayer.new()
@@ -447,7 +523,7 @@ func _show_role_reveal(plants: bool) -> void:
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	veil.mouse_filter = Control.MOUSE_FILTER_STOP
 	var lawn := TextureRect.new() # 与大厅共用的草坪纹理，淡出时才逐渐露出已经挂载的选卡画面。
-	lawn.texture = $Lawn.texture
+	lawn.texture = LanRoom.MAPS.preview(_room.active_map_id)
 	lawn.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	lawn.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	lawn.modulate = Color("#626662")
@@ -459,15 +535,64 @@ func _show_role_reveal(plants: bool) -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	veil.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var center := CenterContainer.new() # 以视口中心排布，窗口拉伸时仍能完整显示。
+	var center := CenterContainer.new() # 两种同尺寸阵营卡在同一中心位置轮换。
+	center.name = "DrawCenter"
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	veil.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var plant_card := _build_role_card(center, true) # 候选卡不提前宣称实际阵营。
+	var zombie_card := _build_role_card(center, false) # 骷髅与向日葵随候选交替。
+	_role_audio = AudioStreamPlayer.new()
+	_role_audio.name = "RoleDrawSound"
+	_role_audio.bus = &"SFX"
+	_role_audio.max_polyphony = 1
+	_role_audio.process_mode = Node.PROCESS_MODE_ALWAYS
+	_role_layer.add_child(_role_audio)
+	# 两端从同一候选开始，只有定格时才呈现自己真正被分配的阵营。
+	center.modulate.a = 0.35
+	plant_card.show()
+	zombie_card.hide()
+	_role_tween = create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_role_tween.tween_callback(_advance_role_draw.bind(veil, center, plant_card, zombie_card, plants, 0)) # 战场挂载完成后才开始第一拍。
+
+
+## 逐拍推进 [param index]，在 [param veil] 覆盖层和 [param center] 中切换两张 [param plant_card]、[param zombie_card]。
+## [param plants] 是最终权威阵营。每拍新建独立计时 Tween，卡顿时略延迟而不赶进度、合并或跳过抽签音。
+func _advance_role_draw(veil: Control, center: Control, plant_card: Control, zombie_card: Control, plants: bool, index: int) -> void:
+	_role_tween = create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	var remaining_ms := _role_next_draw_at - Time.get_ticks_msec() # Tween 新建时可能收到上一帧加载耗时，故用系统时钟守住实际间隔。
+	if remaining_ms > 0:
+		_role_tween.tween_interval(float(remaining_ms) / 1000.0)
+		_role_tween.tween_callback(_advance_role_draw.bind(veil, center, plant_card, zombie_card, plants, index))
+		return
+	if index == ROLE_DRAW_INTERVALS.size():
+		# 最后一拍从候选直接锁到房主决定的阵营，不依据动画的奇偶性分配。
+		var result_card := plant_card if plants else zombie_card # 战场的真实本机阵营。
+		var role_label := result_card.get_node("Content/Rows/Role") as Label # 只弹动最终身份文字。
+		_finish_role_draw(plant_card, zombie_card, plants)
+		_role_tween.tween_property(role_label, "scale", Vector2.ONE, 0.24).from(Vector2.ONE * 0.88).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_role_tween.tween_interval(ROLE_RESULT_HOLD - 0.24)
+		_role_tween.tween_property(veil, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_role_tween.finished.connect(_clear_role_reveal)
+		return
+	var interval: float = ROLE_DRAW_INTERVALS[index] # 每拍使用实秒，与1/2/3倍战斗速度无关。
+	_show_draw_candidate(plant_card, zombie_card, index % 2 == 0, interval)
+	_role_next_draw_at = Time.get_ticks_msec() + ceili(interval * 1000.0)
+	if index == 0:
+		_role_tween.tween_property(center, "modulate:a", 1.0, interval).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	else:
+		_role_tween.tween_interval(interval)
+	_role_tween.tween_callback(_advance_role_draw.bind(veil, center, plant_card, zombie_card, plants, index + 1))
+
+
+## 在 [param center] 内构建 [param plants] 阵营的候选卡；复用原有木框、墓碑和正文区域。
+func _build_role_card(center: CenterContainer, plants: bool) -> Control:
 	var texture := SKIN.board(plants) # 植物木框与僵尸墓碑对应各阵营。
 	var original_size := texture.get_size() # 两张源图均保留各自完整分辨率。
 	var compact_size := Vector2(original_size.x, original_size.y * 264.0 / 310.0) # 只缩短底部空白按钮区。
 	var reveal_scale := 436.0 / original_size.x # 两端显示相同的逻辑宽度，不受源分辨率影响。
-	var card := Control.new() # 以缩短后的墓碑尺寸重新居中，保留整体淡入动画。
+	var card := Control.new() # 两种阵营卡的同尺寸紧凑布局。
+	card.name = "PlantCandidate" if plants else "ZombieCandidate"
 	card.custom_minimum_size = compact_size * reveal_scale
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(card)
@@ -480,7 +605,8 @@ func _show_role_reveal(plants: bool) -> void:
 	stone.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(stone)
 	var accent := GREEN_COLOR if plants else ZOMBIE_COLOR # 使用房间阵营标记的同款色彩。
-	var content := CenterContainer.new() # 将文字置于原版墓碑的深色内框，避开顶端骷髅和底部石座。
+	var content := CenterContainer.new() # 将文字置于既有阵营贴图的正文内框，避开顶部图标和底部边框。
+	content.name = "Content"
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(content)
 	content.anchor_left = 0.12
@@ -488,24 +614,51 @@ func _show_role_reveal(plants: bool) -> void:
 	# 以原贴图的正文区域换算新高度，避免压缩石板时改变文字位置和字号。
 	content.anchor_top = original_size.y * 0.25 / compact_size.y
 	content.anchor_bottom = original_size.y * 0.68 / compact_size.y
-	var rows := VBoxContainer.new() # 阵营标题、身份与任务统一居中。
+	var rows := VBoxContainer.new() # 地图、候选身份、提示和状态统一居中。
+	rows.name = "Rows"
 	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rows.add_theme_constant_override("separation", 7)
 	content.add_child(rows)
-	_add_reveal_label(rows, "阵营已确定", 22, Color("#f2d8ac"))
-	_add_reveal_label(rows, "你是植物方" if plants else "你是僵尸方", 37, accent)
-	_add_reveal_label(rows, "布置防线，守住你的房子" if plants else "率领僵尸，突破对手的防线", 19, Color.WHITE, true)
-	_add_reveal_label(rows, "即将进入选卡…", 17, Color("#d6cfc4"), true)
-	card.modulate.a = 0.0
-	_role_tween = create_tween().set_ignore_time_scale(true).set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	_role_tween.tween_property(card, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_role_tween.tween_interval(2.80) # 完整展示延长 1.5 实秒，不改变淡入淡出或房间状态。
-	_role_tween.tween_property(veil, "modulate:a", 0.0, 0.52).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	_role_tween.finished.connect(_clear_role_reveal)
+	_add_reveal_label(rows, "地图 · " + LanRoom.MAPS.title(_room.active_map_id), 22, Color("#f2d8ac")).name = "Map"
+	_add_reveal_label(rows, "植物方" if plants else "僵尸方", 37, accent).name = "Role"
+	_add_reveal_label(rows, "阵营随机抽签中", 19, Color.WHITE, true).name = "Mission"
+	_add_reveal_label(rows, "即将揭晓…", 17, Color("#d6cfc4"), true).name = "Hint"
+	return card
 
 
-## 向 [param rows] 添加居中文案 [param title]，字号 [param pixels] 和颜色 [param color] 仅作用于阵营揭晓；[param body] 为真时使用正文细黑。
-func _add_reveal_label(rows: VBoxContainer, title: String, pixels: int, color: Color, body := false) -> void:
+## 展示 [param plant_card] 或 [param zombie_card] 候选，根据 [param plants] 切换同一位置的阵营。
+## [param interval] 为本拍持续的实秒；短间隔略高音、长间隔略低音，声音与画面同一回调。
+func _show_draw_candidate(plant_card: Control, zombie_card: Control, plants: bool, interval: float) -> void:
+	plant_card.visible = plants
+	zombie_card.visible = not plants
+	var progress := inverse_lerp(float(ROLE_DRAW_INTERVALS.front()), float(ROLE_DRAW_INTERVALS.back()), interval) # 抽签音调随节拍放缓。
+	_play_role_draw_sound(ROLE_DRAW_TICK, lerpf(1.22, 0.86, progress), -6.0)
+
+
+## 定格房主确认的 [param plants] 阵营，更新对应 [param plant_card] 或 [param zombie_card] 的实际身份和任务。
+func _finish_role_draw(plant_card: Control, zombie_card: Control, plants: bool) -> void:
+	plant_card.visible = plants
+	zombie_card.visible = not plants
+	var rows := (plant_card if plants else zombie_card).get_node("Content/Rows") as VBoxContainer # 只更新胜出的候选卡。
+	var role := rows.get_node("Role") as Label # 最终身份从“候选”变为“你是”。
+	role.text = "你是植物方" if plants else "你是僵尸方"
+	role.pivot_offset = role.size * 0.5
+	rows.get_node("Mission").text = "布置防线，守住你的房子" if plants else "率领僵尸，突破对手的防线"
+	rows.get_node("Hint").text = "即将进入选卡…"
+	_play_role_draw_sound(ROLE_DRAW_CONFIRM, 1.0, -4.0)
+
+
+## 单声部播放 [param stream]，按 [param pitch] 调音及 [param volume]（dB）调节响度；任何新拍立即终止上一拍。
+func _play_role_draw_sound(stream: AudioStream, pitch: float, volume: float) -> void:
+	_role_audio.stop()
+	_role_audio.stream = stream
+	_role_audio.pitch_scale = pitch
+	_role_audio.volume_db = volume
+	_role_audio.play()
+
+
+## 向 [param rows] 添加并返回居中文案 [param title]，字号 [param pixels] 和颜色 [param color] 仅作用于阵营揭晓；[param body] 为真时使用正文细黑。
+func _add_reveal_label(rows: VBoxContainer, title: String, pixels: int, color: Color, body := false) -> Label:
 	var label := Label.new() # 每条文案都不接管遮罩的输入。
 	label.text = title
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -514,13 +667,18 @@ func _add_reveal_label(rows: VBoxContainer, title: String, pixels: int, color: C
 	label.add_theme_font_size_override("font_size", pixels)
 	label.add_theme_color_override("font_color", color)
 	rows.add_child(label)
+	return label
 
 
-## 立即移除过渡层并终止动画。结束、断线或客机重新加入时绝不保留上一局遮罩。
+## 立即移除过渡层并终止动画及音效。结束、断线或客机重新加入时绝不保留上一局遮罩。
 func _clear_role_reveal() -> void:
+	_role_next_draw_at = 0
 	if _role_tween != null:
 		_role_tween.kill()
 		_role_tween = null
+	if is_instance_valid(_role_audio):
+		_role_audio.stop()
+		_role_audio = null
 	if is_instance_valid(_role_layer):
 		remove_child(_role_layer)
 		_role_layer.queue_free()
@@ -740,7 +898,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		if _mode_picker.visible:
+		if _map_picker.visible:
+			_close_map_picker()
+		elif _mode_picker.visible:
 			_close_mode_picker()
 		elif _console.visible:
 			_close_console()
@@ -765,20 +925,35 @@ func _refresh() -> void:
 	if not show_rules and _rulebook.visible:
 		_close_rulebook()
 	var mode_label: Label = $Board/Mode # 与房主的可点模式按钮保持同一对称布局。
-	mode_label.position.x = 183 if show_rules else 108
-	mode_label.size.x = 290 if show_rules else 584
-	mode_label.add_theme_font_size_override("font_size", 21 if show_rules else 28)
-	_mode_button.position.x = 183 if show_rules else 255
+	var waiting := _room.phase == LanRoom.Phase.Waiting # 地图、玩法及说明统一位于一行，不挡住两个席位。
+	mode_label.position.x = (72 if show_rules else 120) if waiting else 108
+	mode_label.size.x = 260 if waiting else 584
+	mode_label.add_theme_font_size_override("font_size", 19 if waiting else 28)
+	_mode_button.position.x = mode_label.position.x
+	_mode_button.size.x = 260
+	_map_button.position.x = 344 if show_rules else 392
+	_map_button.size.x = 246
+	_map_label.position = _map_button.position
+	_map_label.size = _map_button.size
+	_rules_button.position.x = 602
+	_rules_button.size.x = 126
 	# 仅房主等待区显示海报选择入口，其余状态沿用原来的房间模式文字。
 	_mode_button.visible = _room.is_host and _room.phase == LanRoom.Phase.Waiting
 	_mode_button.disabled = not _room.can_edit_options()
 	$Board/Mode.visible = not _mode_button.visible
+	_map_button.visible = waiting and _room.is_host
+	_map_button.disabled = not _room.can_edit_options()
+	_map_label.visible = waiting and not _room.is_host
+	_map_button.text = "地图 · %s  ▸" % LanRoom.MAPS.title(_room.map_choice)
+	_map_label.text = "地图 · " + LanRoom.MAPS.title(_room.map_choice)
+	if _map_picker.visible and (not _map_button.visible or _map_button.disabled):
+		_close_map_picker()
 	if _mode_picker.visible and (not _mode_button.visible or _mode_button.disabled):
 		_close_mode_picker()
 	if _room.mode_config != null:
-		_mode_button.text = "%s · %d倍  ▸" % [_room.mode_config.display_name, _room.match_speed]
+		_mode_button.text = "模式 · %s · %d倍 ▸" % [_room.mode_config.display_name, _room.match_speed]
 		$Board/Mode.text = _room.mode_config.display_name if _room.phase in [LanRoom.Phase.Offline, LanRoom.Phase.Connecting] \
-				else "%s · %d倍" % [_room.mode_config.display_name, _room.match_speed]
+				else "模式 · %s · %d倍" % [_room.mode_config.display_name, _room.match_speed]
 	if _console.visible and _options.disabled:
 		_close_console()
 	_refresh_connection()
@@ -830,7 +1005,7 @@ func _refresh() -> void:
 	elif confirmed:
 		_show_status("你已准备，正在等待对方。")
 	else:
-		_show_status("双方准备就绪后自动开始，随机分配植物方和僵尸方。")
+		_show_status("双方准备后揭晓地图，随机分配植物方和僵尸方。")
 
 
 ## 在 [param label] 中显示 [param id] 的状态，[param confirmed] 表示已准备，编号 0 表示空位。

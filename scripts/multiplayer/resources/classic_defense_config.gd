@@ -56,7 +56,7 @@ func get_rulebook() -> Dictionary:
 	var second := _wave_time_text(waves[1].unlock_seconds) # 第二波的自动解锁时限。
 	return {
 		"title": display_name + " · 玩法说明",
-		"intro": "两人准备好后，随机分为植物方和僵尸方。植物守屋，僵尸分三波进攻。",
+		"intro": "地图：%s。%s\n两人准备好后，随机分为植物方和僵尸方。植物守屋，僵尸分三波进攻。" % [MAPS.title(map_id), MAPS.description(map_id)],
 		"roles": [
 			{"title": "植物方 · 守住房子", "color": Color("#416121"),
 				"body": "开局选好最多%d张植物卡，有%d点阳光和%d秒布防时间。\n点击阳光收集（普通阳光%d点），再选植物卡，点击草坪上的格子种下。向日葵能产阳光，豌豆射手能打同一路的僵尸。\n%s" % [plant_slots, starting_sun, roundi(preparation_seconds), normal_sun_value, mower],
@@ -88,20 +88,9 @@ func group_for(id: int) -> int:
 	return -1
 
 
-## 返回 [param id] 在白天前院不推荐选择的原因；植物仍可选，落地使用原版逐格条件。
+## 返回 [param id] 在本局实际地图不推荐的原因；植物仍可选，落地使用原版逐格条件。
 func plant_warning(id: int) -> String:
-	match id:
-		12:
-			return "不推荐用于本关：当前没有墓碑"
-		17, 20, 25, 44:
-			return "不推荐用于本关：需要水域"
-		26:
-			return "不推荐用于本关：当前没有浓雾"
-		34:
-			return "不推荐用于本关：当前不是屋顶"
-		9, 10, 11, 13, 14, 15, 16, 32, 43:
-			return "白天会睡觉，需要咖啡豆唤醒"
-	return ""
+	return MAPS.plant_warning(id, map_id)
 
 
 ## 返回 [param id] 在本模式的基础阳光消耗；保留注册表默认值，只覆盖显式配置卡。
@@ -117,17 +106,16 @@ func plant_base_cooldown(id: int) -> float:
 ## 判断普通僵尸 [param id] 是否适合当前白天草坪；水路专属兵种不进入阵容。
 ## 按真实注册的行属性判断，雪橇与蹦极的动态条件由落地处理。
 func zombie_selectable(id: int) -> bool:
-	return CharacterRegistry.ZombieInfo.has(id) and id != 1001 \
-			and CharacterRegistry.ZombieInfo[id][CharacterRegistry.ZombieInfoAttribute.ZombieRowType] != CharacterRegistry.ZombieRowType.Pool
+	return MAPS.zombie_selectable(id, map_id)
 
 
 ## 返回 [param id] 的地形禁止或特殊部署提示；空串表示没有额外提示。
 func zombie_warning(id: int) -> String:
 	if not zombie_selectable(id):
-		return "不适用：当前地图没有泳池" if id in [12, 15] else "不适用：特殊玩法角色"
+		return MAPS.zombie_warning(id, map_id)
 	match id:
 		11:
-			return "鸭圈僵尸可在陆地行走"
+			return "鸭圈僵尸可在水陆两用" if MAPS.has_pool(map_id) else "鸭圈僵尸可在陆地行走"
 		14:
 			return "需要冰车制造的冰道，并携带冰车"
 		21:

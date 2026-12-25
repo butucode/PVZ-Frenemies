@@ -21,7 +21,9 @@ const HOST_ID: int = 1
 ## 默认 UDP 端口，两端可以一同改为其他可用端口。
 const DEFAULT_PORT: int = 24567
 ## 房间消息格式或兼容性发生变化时递增。
-const PROTOCOL_VERSION: int = 21
+const PROTOCOL_VERSION: int = 23
+## 通用地图配置独立于玩法。
+const MAPS := preload("res://scripts/multiplayer/resources/lan_map_catalog.gd")
 ## 房主滑杆的最低、最高档位；1 代表正常游戏时间。
 const NORMAL_SPEED := 1
 ## 物理模拟加速的最高档位，超过范围的房间消息不生效。
@@ -38,6 +40,10 @@ const JOIN_TIMEOUT: float = 10.0
 var enabled_options := PackedStringArray()
 ## 房主确定的整数对局速率。仅在布防和战斗生效，再战保留、解散恢复正常。
 var match_speed: int = NORMAL_SPEED
+## 房主在等待房间内设置的地图选项，-1 表示随机。
+var map_choice: int = MAPS.DEFAULT
+## 对局开始时由房主锁定，双方准备前没有实际地图。
+var active_map_id: int = MAPS.UNSET
 
 ## 界面读取的本地房间阶段。
 var phase: Phase = Phase.Offline
@@ -185,7 +191,7 @@ func _on_connected() -> void:
 		room_changed.emit()
 		print("[LAN] 已连接房主，正在核对规则")
 		# 传输已连接时仍可能出现消息发送失败，直接返回明确的错误原因。
-		var result := rpc_id(HOST_ID, &"_request_join", _nickname, PROTOCOL_VERSION, mode_config.get_mode_id(), mode_config.get_room_rules())
+		var result := rpc_id(HOST_ID, &"_request_join", _nickname, PROTOCOL_VERSION, mode_config.get_mode_id(), _join_rules())
 		if result != OK:
 			leave_room.call_deferred("无法发送入房请求，请重试。")
 
@@ -198,7 +204,7 @@ func _request_join(nickname: String, version: int, mode_id: StringName, rules: P
 	var sender := _api.get_remote_sender_id()
 	if not is_host or phase != Phase.Waiting or sender != _pending_id or guest_id != 0:
 		return
-	if version != PROTOCOL_VERSION or mode_id != mode_config.get_mode_id() or rules != mode_config.get_room_rules():
+	if version != PROTOCOL_VERSION or mode_id != mode_config.get_mode_id() or rules != _join_rules():
 		_reject_join.rpc_id(sender)
 		return
 	_timeout.stop()
@@ -215,6 +221,22 @@ func _request_join(nickname: String, version: int, mode_id: StringName, rules: P
 func _reject_join() -> void:
 	if phase == Phase.Connecting:
 		leave_room("双方版本或玩法配置不一致，请使用相同的游戏和配置。")
+
+
+## 核对玩法与地图规则的组合签名；房间地图选择由房主另行同步。
+func _join_rules() -> PackedByteArray:
+	return var_to_bytes([mode_config.get_room_rules(), MAPS.signature()])
+
+
+## 房主在等待阶段选择 [param choice]；不取消已有客机的准备状态。
+func set_map_choice(choice: int) -> void:
+	if not is_host or phase != Phase.Waiting or not can_edit_options() or not MAPS.selection_valid(choice) or choice == map_choice:
+		return
+	map_choice = choice
+	if guest_id != 0:
+		_publish()
+	else:
+		room_changed.emit()
 
 
 ## 建房前可预设选项，建房后仅未准备的房主能调整，客机始终以房主发布的状态为准。
@@ -269,12 +291,14 @@ func _request_ready(ready_state: bool) -> void:
 func _resolve_ready() -> void:
 	notice = ""
 	if host_ready and guest_ready:
-		active_match = mode_config.create_match(HOST_ID, guest_id)
+		var selected := MAPS.resolve(map_choice) # 随机只在房主这一处执行，每次开局独立。
+		active_match = mode_config.create_match(HOST_ID, guest_id, selected)
 		if active_match == null:
 			host_ready = false
 			guest_ready = false
 			notice = "创建对局失败，请检查房间配置。"
 		else:
+			active_map_id = selected
 			match_number += 1
 			plant_id = active_match.get_player_id(BattleModeBase.Faction.Plant)
 			phase = Phase.Assigned
@@ -283,7 +307,7 @@ func _resolve_ready() -> void:
 
 ## 房主向唯一的客机可靠发送完整状态，本地直接刷新，不重复执行远程调用。
 func _publish() -> void:
-	_receive_room.rpc_id(guest_id, guest_id, host_name, guest_name, host_ready, guest_ready, plant_id, match_number, enabled_options, match_speed)
+	_receive_room.rpc_id(guest_id, guest_id, host_name, guest_name, host_ready, guest_ready, plant_id, match_number, enabled_options, match_speed, map_choice, active_map_id)
 	_notify_state()
 
 
@@ -292,16 +316,24 @@ func _publish() -> void:
 ## [param options] 仅携带已开启的房间选项，[param speed] 为整数对局速率；分配阵营后忽略迟到的房间消息。
 @rpc("authority", "call_remote", "reliable")
 func _receive_room(id: int, host_label: String, guest_label: String, host_confirmed: bool,
-		guest_confirmed: bool, defender: int, number: int, options: PackedStringArray, speed: int) -> void:
+		guest_confirmed: bool, defender: int, number: int, options: PackedStringArray, speed: int, choice: int, resolved: int) -> void:
 	if is_host or phase not in [Phase.Connecting, Phase.Waiting] or id != _api.get_unique_id():
 		return
 	if speed < NORMAL_SPEED or speed > MAX_SPEED:
 		return
 	if defender not in [0, HOST_ID, id] or (defender != 0) != (host_confirmed and guest_confirmed):
 		return
+	if not MAPS.selection_valid(choice):
+		return
+	if defender == 0 and resolved != MAPS.UNSET:
+		return
+	if defender != 0 and (not MAPS.concrete_valid(resolved) or (choice != MAPS.RANDOM and resolved != choice)):
+		return
 	_timeout.stop()
 	checking_rules = false
 	match_speed = speed
+	map_choice = choice
+	active_map_id = resolved
 	enabled_options.clear()
 	for key: String in OPTION_LABELS: # 只接受双方版本支持的房间开关。
 		if options.has(key):
@@ -342,6 +374,7 @@ func _return_to_seats(number: int) -> void:
 	if phase != Phase.Assigned or number != match_number:
 		return
 	active_match = null
+	active_map_id = MAPS.UNSET
 	plant_id = 0
 	phase = Phase.Waiting
 	room_changed.emit()
@@ -401,6 +434,7 @@ func _clear_seats() -> void:
 	guest_ready = false
 	plant_id = 0
 	active_match = null
+	active_map_id = MAPS.UNSET
 
 
 ## 先解除回调来源再关闭底层连接，允许同一个大厅再次建房或加入。
@@ -417,6 +451,7 @@ func _close() -> void:
 	_clear_seats()
 	enabled_options.clear()
 	match_speed = NORMAL_SPEED
+	map_choice = MAPS.DEFAULT
 	host_name = ""
 	address = ""
 	_nickname = ""

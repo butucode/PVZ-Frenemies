@@ -14,7 +14,9 @@ var row_col:Vector2i
 
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
-	_init_tombstone()
+	# 联机客机仅还原房主墓碑贴图及位置，不随机或启动本地计时器。
+	if not has_meta(&"lan_mirror"):
+		_init_tombstone()
 
 ## 初始化赋值
 func init_tombstone(curr_plant_cell:PlantCell):

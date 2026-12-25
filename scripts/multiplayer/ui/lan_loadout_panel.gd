@@ -4,6 +4,12 @@ class_name LanLoadoutPanel
 
 ## 统一联机石质操作按钮语义色。
 const CAPTION := preload("res://scripts/multiplayer/ui/lan_button_caption.gd")
+## 原版确认窗口场景，保留其按钮节点和输入反馈。
+const CONFIRM_SCENE := preload("res://scenes/ui/dialog_confirm.tscn")
+## 联机植物阵营确认窗的木框和木钮。
+const SKIN := preload("res://scripts/multiplayer/ui/lan_faction_dialog.gd")
+## 复用联机确认窗口字体规范。
+const TYPOGRAPHY := preload("res://scripts/multiplayer/ui/lan_dialog_typography.gd")
 
 ## 提交 [param pages] 中各页的已选角色编号，每页按点击顺序排列。
 signal submitted(pages: Array)
@@ -11,7 +17,7 @@ signal submitted(pages: Array)
 signal leave
 
 ## 前院底图与大厅一致。
-const LAWN := preload("res://assets/image/background/background1.jpg")
+const MAPS := preload("res://scripts/multiplayer/resources/lan_map_catalog.gd")
 ## 战斗界面的共用中文字体。
 const FONT := preload("res://assets/fonts/方正少儿_GBK.ttf")
 ## 单机种子栏及选卡板的联机适配器。
@@ -48,6 +54,8 @@ var _moving: Dictionary[int, Card] = {}
 var _flights: Dictionary[int, Tween] = {}
 ## 提交后等待房主，拒绝时重新开放选角。
 var _locked := false
+## 植物方提交前的阵容风险确认，仅在本机显示且不锁定阵容。
+var _lineup_confirm: Control
 ## 选卡底板内的清空按钮，提交后必须在视觉和输入上同步锁定。
 var _clear_button: TextureButton
 ## 右下角独立的离开房间按钮，远离卡片与确认区。
@@ -146,6 +154,8 @@ func setup(rules: LanDefenseRules, is_plant: bool) -> void:
 	if plants and rules.config.allow_imitater:
 		_setup_imitater()
 	_setup_hint()
+	if plants:
+		_build_lineup_confirm()
 	# 按钮使用原生按下效果，点击候选由面板处理。
 	_bank.chooser.mouse_filter = MOUSE_FILTER_IGNORE
 	_clear_button.position = Vector2(20, 467)
@@ -185,6 +195,101 @@ func _build_leave_button() -> void:
 	_leave_button.offset_bottom = -8
 	_leave_button.pressed.connect(leave.emit)
 	SoundManager.setup_ui_main_game_sound(_leave_button)
+
+
+## 初始化仅用于植物方的阵容确认窗，复用单机场景与已有联机植物方皮肤，不改变正常选卡节点。
+func _build_lineup_confirm() -> void:
+	_lineup_confirm = CONFIRM_SCENE.instantiate()
+	_lineup_confirm.name = "PlantLineupConfirm"
+	_lineup_confirm.set_script(null) # 由选卡层直接处理确认与取消，避免原场景延迟回调重复提交。
+	_lineup_confirm.z_index = 120
+	add_child(_lineup_confirm)
+	_lineup_confirm.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_lineup_confirm.mouse_filter = Control.MOUSE_FILTER_STOP
+	_lineup_confirm.focus_mode = Control.FOCUS_ALL
+	var shade := ColorRect.new() # 复用其它联机确认窗的暗色全屏遮罩。
+	shade.color = Color(0, 0, 0, 0.48)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	_lineup_confirm.add_child(shade)
+	_lineup_confirm.move_child(shade, 0)
+	shade.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var panel := _lineup_confirm.get_node("Panel") as Panel # 与现有离房确认尺寸一致。
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -240
+	panel.offset_right = 240
+	panel.offset_top = -230
+	panel.offset_bottom = 230
+	var background := StyleBoxTexture.new() # 植物方已经验收过的木框。
+	background.texture = SKIN.board(true)
+	panel.add_theme_stylebox_override("panel", background)
+	var body := panel.get_node("BoxContainer") as Control # 使用原版正文容器。
+	body.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	body.position = Vector2(60, 135)
+	body.size = Vector2(360, 165)
+	var label := body.get_node("Label") as Label # 按其它确认窗相同的正文字体、颜色与居中布局。
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_override("font", TYPOGRAPHY.body_font())
+	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_color_override("font_color", Color("#fff0ce"))
+	label.add_theme_color_override("font_outline_color", CAPTION.OUTLINE)
+	label.add_theme_constant_override("outline_size", 3)
+	label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
+	var back := panel.get_node("cancel") as BaseButton # 安全操作返回选卡，不丢失现有选择。
+	var start := panel.get_node("confirm") as BaseButton # 明确接受风险后才继续提交。
+	for button: BaseButton in [back, start]: # 保留原版按钮的鼠标和按压行为。
+		button.focus_mode = Control.FOCUS_NONE
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		CAPTION.apply_style(button, 28, CAPTION.Role.Primary if button == back else CAPTION.Role.Secondary)
+		SKIN.skin_button(button, true)
+		button.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		button.position = Vector2(48 if button == back else 248, 343)
+		button.size = Vector2(184, 67)
+	back.get_node("Label").text = "重新选卡"
+	start.get_node("Label").text = "仍然开始"
+	back.pressed.connect(_close_lineup_warning)
+	start.pressed.connect(_confirm_lineup_warning)
+	SoundManager.setup_ui_main_game_sound(_lineup_confirm)
+	_lineup_confirm.hide()
+
+
+## 当前阵容确认是否已显示，防止键鼠穿透和重复提交。
+func _lineup_warning_open() -> bool:
+	return is_instance_valid(_lineup_confirm) and _lineup_confirm.visible
+
+
+## 显示 [param warning] 的阵容风险；在明确接受前不发送提交请求。
+func _show_lineup_warning(warning: String) -> void:
+	_lineup_confirm.get_node("Panel/BoxContainer/Label").text = warning
+	var focus := get_viewport().gui_get_focus_owner() # 避免此前的卡牌或模仿弹层保留键盘焦点。
+	if is_instance_valid(focus):
+		focus.release_focus()
+	_hovered = Vector2(-1, -1)
+	_clear_hint()
+	_lineup_confirm.show()
+	_lineup_confirm.grab_focus()
+
+
+## 返回选卡，保留原阵容且不发送任何网络消息。
+func _close_lineup_warning() -> void:
+	if not _lineup_warning_open():
+		return
+	_lineup_confirm.release_focus()
+	_lineup_confirm.hide()
+	_hovered = Vector2(-1, -1)
+	_clear_hint()
+
+
+## 玩家主动接受提示后直接走与无警告卡组相同的锁定路径。
+func _confirm_lineup_warning() -> void:
+	if not _lineup_warning_open() or _locked:
+		return
+	_close_lineup_warning()
+	_submit_selected()
 
 
 ## 等待房主确认或锁定后，同时禁用并灰化原版确认、清空按钮；拒绝阵容后恢复原样。
@@ -294,7 +399,7 @@ func _setup_imitater() -> void:
 
 ## [param _entry] 是原版入口发出的卡片引用。最多一张模仿卡，满槽时不给弹层无效操作。
 func _open_imitater(_entry: Card) -> void:
-	if _locked or _imitater_entry.is_be_choosed_imitater:
+	if _locked or _lineup_warning_open() or _imitater_entry.is_be_choosed_imitater:
 		return
 	if pages[0].size() >= _rules.config.plant_slots:
 		respond("卡槽已满，请先取消一张")
@@ -564,7 +669,7 @@ func respond(reason: String) -> void:
 
 ## 开始仅提交一次，主机仍会重新核对候选、分组及数量。
 func _submit() -> void:
-	if _locked:
+	if _locked or _lineup_warning_open():
 		return
 	if pages[0].is_empty():
 		respond("请至少选择一张植物卡" if plants else "请至少选择一种第一波僵尸")
@@ -574,6 +679,21 @@ func _submit() -> void:
 		if not error.is_empty():
 			respond(error)
 			return
+	if plants:
+		var selected := PackedInt32Array() # 提示按真实目标植物编号判定，模仿花盆、模仿睡莲与原卡等价。
+		for key: int in pages[0]:
+			selected.append(LanDefenseRules.plant_id(key))
+		var warning := MAPS.plant_lineup_warning(_rules.config.map_id, selected) # 仅本地提醒，不是主机卡组规则。
+		if not warning.is_empty():
+			_show_lineup_warning(warning)
+			return
+	_submit_selected()
+
+
+## 玩家直接提交或明确确认风险后，沿用原房间锁定及RPC提交路径。
+func _submit_selected() -> void:
+	if _locked:
+		return
 	_locked = true
 	_sync_lock()
 	_message = "正在确认…"
@@ -583,7 +703,7 @@ func _submit() -> void:
 
 ## 清空所有组的本地草稿，等待确认期间不可撤回。
 func _clear() -> void:
-	if not _locked:
+	if not _locked and not _lineup_warning_open():
 		for group: int in range(pages.size()): # 独立重置每组。
 			pages[group] = PackedInt32Array()
 		_refresh()
@@ -592,7 +712,7 @@ func _clear() -> void:
 ## 点击 [param id] 切换选择，后续卡向本组最左侧空格靠拢。
 func _toggle(id: int) -> void:
 	var imitate := plants and LanDefenseRules.is_imitater_key(id) # 模仿卡身份不同于目标普通植物。
-	if _locked or (not _pool.has(id) and (not imitate or not _imitater_cards.has(id))):
+	if _locked or _lineup_warning_open() or (not _pool.has(id) and (not imitate or not _imitater_cards.has(id))):
 		return
 	if not plants and not _rules.config.zombie_selectable(id):
 		# 禁选候选仅供查看，绝不进入选卡页或消耗槽位。
@@ -695,7 +815,9 @@ func _refresh() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		if is_instance_valid(_imitater_modal) and _imitater_modal.visible:
+		if _lineup_warning_open():
+			_close_lineup_warning()
+		elif is_instance_valid(_imitater_modal) and _imitater_modal.visible:
 			_close_imitater()
 		else:
 			leave.emit()
@@ -703,7 +825,16 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## 统一观察鼠标移动 [param event]，即使按钮或滚动条先消耗该事件也会清除过时的候选悬停提示。
 func _input(event: InputEvent) -> void:
-	if is_visible_in_tree() and event is InputEventMouseMotion:
+	if not is_visible_in_tree():
+		return
+	if _lineup_warning_open():
+		if event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			_close_lineup_warning()
+		elif event is InputEventKey or event is InputEventJoypadButton:
+			get_viewport().set_input_as_handled() # 禁止键盘确认穿透或误提交，必须明确点击按钮。
+		return
+	if event is InputEventMouseMotion:
 		_hovered = get_global_transform().affine_inverse() * event.position
 		_update_hint()
 
@@ -712,7 +843,7 @@ func _input(event: InputEvent) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		queue_redraw()
-	if _locked or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
+	if _locked or _lineup_warning_open() or not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	for index: int in range(_bank.cards.size()): # 顶部点击取消。
 		if _bank.cards[index] != null and _bank.slot(index).has_point(event.position):
@@ -734,7 +865,8 @@ func _caption(pos: Vector2, value: String, width: float, pixels: int) -> void:
 
 ## 背景保留单机草坪，卡槽与候选均由实际控件绘制。
 func _draw() -> void:
-	draw_texture_rect(LAWN, Rect2(-330, 0, 1400, 600), false)
+	if _rules != null:
+		draw_texture_rect(MAPS.preview(_rules.config.map_id), Rect2(-330, 0, 1400, 600), false)
 	if _rules == null:
 		return
 	_caption(Vector2(723, 56), "植物方 · 选择植物" if plants else "僵尸方 · 选择僵尸", 326, 26)

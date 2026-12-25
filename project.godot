@@ -15,6 +15,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 [application]
 
 config/name="植物大战僵尸：冤家路窄"
+config/version="0.1.1"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/PVZ-Frenemies"
 run/main_scene="uid://dc1xvxus2co66"

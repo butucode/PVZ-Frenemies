@@ -1,4 +1,4 @@
-## 前院的完整实体快照。主机生成局内编号，客机只更新展示实例，缺失实体以最新一帧为准。
+## 多地图完整实体快照。主机生成局内编号，客机只更新展示实例，缺失实体以最新一帧为准。
 extends RefCounted
 class_name LanFieldSync
 
@@ -12,7 +12,7 @@ enum Slot {
 	LANE, ## 零基行号，阳光为 -1。
 	HP, ## 当前总耐久；阳光为视觉基准面值。
 	MAX_HP, ## 满耐久。
-	ARMOR, ## 僵尸的一类护具耐久；植物此处为场景子节点原始零基列号（与草坪数组方向相反）。
+	ARMOR, ## 僵尸的一类护具耐久；植物此处为原版草坪数组实际零基列号。
 	ACTION, ## 角色动作位或小推车启动标记。
 	SHIELD, ## 报纸、铁栅门等二类护具耐久。
 	RATE, ## 僵尸实际动画倍率的千分值，或直线弹丸的水平速度（百分之一像素每秒）。
@@ -22,7 +22,7 @@ enum Slot {
 }
 
 ## 各种类只允许使用本地预先确定的视觉资源。
-enum Kind { Plant, Zombie, Pea, Sunlight, Mower, PlacedLadder, Impact, IceRoad, ZombieVisual, PlantVisual, ProjectileVisual, CellState = 100, Coin = 101 }
+enum Kind { Plant, Zombie, Pea, Sunlight, Mower, PlacedLadder, Impact, IceRoad, ZombieVisual, PlantVisual, ProjectileVisual, CellState = 100, Coin = 101, FogState = 102, Splash = 103, MagnetIron = 104 }
 
 ## 同一角色同时出现的动作标记；特殊动作按角色类型解释。
 enum Motion {
@@ -33,6 +33,7 @@ enum Motion {
 	WalkAlt = 16, ## 普通僵尸家族的第二套随机步态。
 	HiddenShadow = 32, ## 腾空等演出中临时隐藏影子。
 	Bitten = 64, ## 植物被咬的单次闪白，区别于持续掉血。
+	MagnetTaken = 512, ## 僵尸原生铁器已经被磁力菇取走，不能按普通破甲重播掉落。
 }
 
 ## 植物独占的动作标志；与僵尸动作记录互不解释。
@@ -58,7 +59,10 @@ const BOWLING_SCENES := {
 ## 已搭好的梯子，客机只画静态纹理，不启用爬梯碰撞。
 const LADDER_TEXTURE := preload("res://assets/reanim/Zombie_ladder_5.png")
 ## 小推车在客机只显示车身和动画。
-const MOWER_SCENE := preload("res://scenes/item/game_scenes_item/lawn_mover/lawn_mower.tscn")
+const MOWER_SCENES := GIM_LawnMover.LawnMoverSecneMap
+## 泳池清洁车特有的水中及吸入状态位。
+const MOWER_WATER := 2
+const MOWER_SUCKING := 4
 ## 主机场景对象上的局内标识，随本局实例销毁。
 const ID_KEY: StringName = &"lan_entity_id"
 ## 僵尸专属附属状态位，不与植物动作位共用含义。
@@ -77,6 +81,8 @@ const ZV_EXTRA := 32
 const ZV_CHANGED := 64
 ## 黄油/寒冰冻结独立于普通减速时钟。
 const ZV_FROZEN := 128
+## 入水转换时泳圈及肢体的原版精灵状态，独立于稍后的游泳标记。
+const ZV_SWIM_BODY := 256
 ## 特殊僵尸不使用通用动画树，编码允许的原单机动画（编号 0 表示无）。
 const ZOMBIE_CLIPS := [&"", &"moonwalk", &"point", &"walk", &"armraise", &"eat", &"pose_be_call", &"death", &"Zombie_bobsled_idle", &"Zombie_bobsled_push", &"Zombie_bobsled_jump"]
 ## 冰道的客机纹理，与原单机场景完全相同。
@@ -90,6 +96,12 @@ var _match_speed: int = 1
 var _next_id: int = 1
 ## 仅房主收集的一次性表现事件，每个可靠批次只发送一次。
 var _events: Array = []
+## 最近采集的磁吸物编号，出现或消失时需要可靠快照。
+var _magnet_ids: PackedInt32Array = []
+## 权威磁吸物增删的单次可靠发布标志。
+var _magnet_changed := false
+## 只有完成全部实体采集才可发布快照；运行时异常返回的默认空数组与真实空场不同。
+var _capture_complete := false
 ## 主机当前可收取的阳光，旧快照中的已失效对象不能重复结算。
 var _suns: Dictionary[int, Sun] = {}
 ## 房主局内金币编号；已启动手动或吸金磁收集的金币不再次结算。
@@ -174,6 +186,13 @@ func take_effects() -> Array:
 	return batch
 
 
+## 取走本帧磁吸物增删标记，使初次吸取及消化移除沿可靠通道同步。
+func take_magnet_change() -> bool:
+	var changed := _magnet_changed # 每次采集只可靠发布一次变化。
+	_magnet_changed = false
+	return changed
+
+
 ## 记录 [param plant] 的真实爆点；辣椒效果按种植行复用整行火焰。
 func _record_bomb(plant: Plant000Base) -> void:
 	var point := plant.global_position # 辣椒只有行号，其他炸弹保留各自的粒子偏移。
@@ -194,7 +213,8 @@ func _record_death(zombie: Zombie000Base) -> void:
 			_events.append([Kind.Zombie, _id(zombie), zombie.zombie_type, zombie.lane, zombie.global_position, style, 1])
 		return
 	var variant: int = zombie.death_status if zombie is Zombie001Norm else 0 # 普僵家族在出生时随机的倒地姿势。
-	_events.append([Kind.Zombie, _id(zombie), zombie.zombie_type, zombie.lane, zombie.global_position, style, variant])
+	var stolen := is_instance_valid(zombie.iron_node) and zombie.iron_node.is_be_magnet # 磁吸与死亡同帧也不能重播破甲。
+	_events.append([Kind.Zombie, _id(zombie), zombie.zombie_type, zombie.lane, zombie.global_position, style, variant, stolen])
 	# 最后一只死亡后草坪会冻结，已失去战斗能力的倒地动画仍需继续。
 	if style == Zombie000Base.Defeat.Fall or style == Zombie000Base.Defeat.Mower:
 		zombie.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -215,6 +235,8 @@ func replay(events: Array) -> void:
 			if view is Zombie000Base:
 				_sync_zombie_lane(view, event[3])
 				view.global_position = event[4]
+				if event.size() > 7 and event[7]:
+					_apply_magnet_taken(view)
 				_play_death(view, event[5], event[6])
 
 
@@ -272,8 +294,9 @@ func _play_death(zombie: Zombie000Base, style: Zombie000Base.Defeat, variant: in
 				zombie.death_status = variant
 				zombie.anim_death_start()
 			var stages := zombie.hp_stage_change_component # 补上致命一击跨过的掉手、掉头和破甲阶段。
-			stages.judge_body_change_armor(0, 0)
-			stages.judge_body_change_armor(0, 0, true, false)
+			var magnet_kind := int(zombie.get_meta(&"lan_magnet_kind", Zombie000Base.IronType.Null)) # 原已吸走的防具不能在死亡时再次落地。
+			stages.judge_body_change_armor(0, 0, true, true, magnet_kind != Zombie000Base.IronType.IronArmor1)
+			stages.judge_body_change_armor(0, 0, true, false, magnet_kind != Zombie000Base.IronType.IronArmor2)
 			stages.judge_body_change(0)
 			# 展示库移除了方法轨道，需要在倒地片段结束后自行释放，特殊动画另有最长等待时间。
 			var tree := zombie.get_node_or_null("AnimationTree") as AnimationTree # 舞王与雪橇没有统一动画树。
@@ -297,21 +320,34 @@ func _mower_in_lane(lane: int) -> LawnMover:
 	return null
 
 
+## 返回本次采集是否实际执行至末尾；合法空场也返回真，异常的默认空数据返回假。
+func capture_completed() -> bool:
+	return _capture_complete
+
+
 ## 主机采集当前存活角色、飞行中的豌豆、可收取阳光及小推车，不包含纯死亡特效。
 func capture() -> PackedInt32Array:
+	_capture_complete = false # 防止任何中途脚本错误返回的默认空数组被当作整局清场。
 	# 单帧只传整数记录，不序列化节点、资源和场景路径。
 	var data := PackedInt32Array()
+	var magnet_ids := PackedInt32Array() # 真实在途或仍被磁力菇持有的铁器。
 	# 全部植物层位、原生地形修改和独立梯子；玉米炮前后轮只发送本体一次。
 	for row: Array in _field.plant_cell_manager.all_plant_cells:
 		for cell: PlantCell in row:
 			if is_instance_valid(cell.ladder) and not cell.ladder.is_queued_for_deletion():
 				_append(data, cell.ladder, Kind.PlacedLadder, 0, cell.ladder.lane)
-			if cell.curr_condition != cell.ori_condition or not cell.can_common_plant:
+			if cell.curr_condition != cell.ori_condition or not cell.can_common_plant or is_instance_valid(cell.tombstone):
 				var crater_stage := 0 # 0 无坑洞、1 完整图、2 消退图。
 				if is_instance_valid(cell.crater):
 					crater_stage = 1 if cell.crater.curr_crater_0.visible else 2
 				var cell_id := -1 - cell.row_col.x * _field.plant_cell_manager.row_col.y - cell.row_col.y # 负数格子记录不是实体编号。
-				data.append_array(PackedInt32Array([cell_id, Kind.CellState, 0, 0, 0, cell.row_col.x, cell.curr_condition, 0, cell.row_col.y, int(cell.can_common_plant), crater_stage, 0, 0, 0]))
+				var tomb := cell.tombstone as TombStone # 同步原生墓碑外观和吞噬裁切，客机不自行抽取。
+				var has_tomb := is_instance_valid(tomb) and not tomb.is_queued_for_deletion() # 被吞噬后的墓碑不再同步。
+				data.append_array(PackedInt32Array([cell_id, Kind.CellState, tomb.tombstone.frame + 1 if has_tomb else 0,
+					roundi(tomb.tombstone_mask.position.y * PRECISION) if has_tomb else 0,
+					roundi(tomb.tombstone.position.y * PRECISION) if has_tomb else 0,
+					cell.row_col.x, cell.curr_condition, 0, cell.row_col.y, int(cell.can_common_plant), crater_stage,
+					roundi(tomb.mound.position.y * PRECISION) if has_tomb else 0, 0, 0]))
 			for layer: int in cell.plant_in_cell:
 				var plant: Variant = cell.plant_in_cell[layer] # 已吃掉的植物可能还保留失效引用。
 				if not is_instance_valid(plant) or plant.is_death or plant.is_queued_for_deletion() or plant.plant_cell != cell:
@@ -319,6 +355,13 @@ func capture() -> PackedInt32Array:
 				var imitation_target: int = plant.imitater_plant_type if plant is Plant999Imitater else 0 # 模仿者暂占目标植物层。
 				_append(data, plant, Kind.Plant, plant.plant_type, plant.lane,
 						plant.hp_component.curr_hp, plant.hp_component.max_hp, cell.row_col.y, _plant_motion(plant) | _bite_flash(plant), imitation_target)
+				if plant is Plant032MagnetShroom:
+					var iron: Variant = plant.magnet_component.curr_iron # 先使用 Variant 接受可能刚被释放的句柄，不能在判空前强制赋给 Node2D。
+					if is_instance_valid(iron) and iron is Node2D and not iron.is_queued_for_deletion() and iron.has_meta(&"magnet_source_type"):
+						magnet_ids.append(_append_magnet_iron(data, iron, plant.lane))
+	magnet_ids.sort()
+	_magnet_changed = _magnet_changed or magnet_ids != _magnet_ids
+	_magnet_ids = magnet_ids
 	# 僵尸只从战斗管理器的存活列表采集，伤害和死亡以该列表为准。
 	for zombie: Zombie000Base in _field.zombie_manager.all_zombies_1d:
 		if not is_instance_valid(zombie) or zombie.is_death or zombie.is_queued_for_deletion():
@@ -329,6 +372,14 @@ func capture() -> PackedInt32Array:
 				hp.max_hp + hp.max_hp_armor1 + hp.max_hp_armor2, hp.curr_hp_armor1, _zombie_motion(zombie), hp.curr_hp_armor2)
 		_append_zombie_visual(data, zombie)
 	# 冰道独立于冰车继续存在至自然消失或火焰清除。
+	# 水花本身是原版短时实体；按实际对象位置镜像，入水音效另走房主白名单。
+	for lane: int in range(_field.zombie_manager.all_zombie_rows.size()):
+		for splash: Node in _field.zombie_manager.all_zombie_rows[lane].get_children():
+			if splash is Splash and not splash.is_queued_for_deletion():
+				_append(data, splash, Kind.Splash, 0, lane)
+	for splash: Node in _field.game_item_manager.gim_lawn_mover.lawn_movers.get_children():
+		if splash is Splash and not splash.is_queued_for_deletion():
+			_append(data, splash, Kind.Splash, 0, -1)
 	for lane: int in range(_field.zombie_manager.all_ice_roads.size()): # 实际道路登记按行组织。
 		for road: IceRoad in _field.zombie_manager.all_ice_roads[lane]: # 道路的右侧锚点固定，宽度实时扩展。
 			if is_instance_valid(road) and not road.is_queued_for_deletion():
@@ -363,7 +414,15 @@ func capture() -> PackedInt32Array:
 	# 已出界的小推车可能仍在管理器数组中保留失效引用。
 	for mower: Variant in _field.game_item_manager.gim_lawn_mover.all_lawn_movers:
 		if is_instance_valid(mower) and not mower.is_queued_for_deletion() and not mower.is_destroyed:
-			_append(data, mower, Kind.Mower, 0, mower.lane, 0, 0, 0, int(mower.is_moving))
+			var flags := int(mower.is_moving) # 原版的三种清洁车各自播放实际动作。
+			if mower is PoolCleaner:
+				flags |= MOWER_WATER * int(mower.is_water) | MOWER_SUCKING * int(mower.is_zombie)
+			var type_id: int = _field.game_item_manager.gim_lawn_mover.all_lawn_movers_type[mower.lane] # 按原版地图行类型选择。
+			_append(data, mower, Kind.Mower, type_id, mower.lane, 0, 0, 0, flags)
+	if is_instance_valid(_field.background_manager.fog):
+		var fog := _field.background_manager.fog # 三叶草吹散和回归位置只由主机计算。
+		data.append_array(PackedInt32Array([-100000, Kind.FogState, 0, roundi(fog.global_position.x * PRECISION), 0, -1, 0, 0, 0, 0, 0, 0, 0, 0]))
+	_capture_complete = true # 所有角色、格子、铁器及地形完成后才承认本帧有效。
 	return data
 
 
@@ -421,10 +480,23 @@ func _plant_emitters(plant: Plant000Base) -> Array[Node2D]:
 	return groups
 
 
+## 将 [param iron] 的真实位置与原生美术身份写入 [param data]，并返回其局内编号；[param lane] 为持有铁器的磁力菇所在行。
+func _append_magnet_iron(data: PackedInt32Array, iron: Node2D, lane: int) -> int:
+	var id := _id(iron) # 同一个铁器在完整飞行和消化期间保持同一编号。
+	var source_type := int(iron.get_meta(&"magnet_source_type", 0)) # 0为放在草坪上的梯子；其余为现有僵尸注册编号。
+	var stage := int(iron.get_meta(&"magnet_armor_stage", -1)) # 原防具受击阶段，用于选择对应受损美术。
+	data.append_array(PackedInt32Array([id, Kind.MagnetIron, source_type, roundi(iron.global_position.x * PRECISION),
+			roundi(iron.global_position.y * PRECISION), lane, stage, roundi(iron.global_rotation * 1000.0),
+			roundi(iron.global_scale.x * 1000.0), roundi(iron.global_scale.y * 1000.0), 0, 0, 0, 0]))
+	return id
+
+
 ## 返回 [param zombie] 当前的啃食、减速和兵种专属状态，各位可以组合。
 func _zombie_motion(zombie: Zombie000Base) -> int:
 	# 公共状态不会覆盖兵种技能。
-	var flags := int(zombie.is_attack) * Motion.Attack
+	var flags := int(zombie.is_attack) * Motion.Attack | int(zombie.is_swimming) * 128 # 水域动作与攻击独立。
+	if is_instance_valid(zombie.iron_node) and zombie.iron_node.is_be_magnet:
+		flags |= Motion.MagnetTaken # 原生只在磁力菇真正取走时置位，普通破甲不置位。
 	if zombie is Zombie001Norm and zombie.walk_status == 2:
 		flags |= Motion.WalkAlt
 	if not zombie.shadow.visible:
@@ -433,6 +505,8 @@ func _zombie_motion(zombie: Zombie000Base) -> int:
 		flags |= Motion.Slow
 	if zombie is Zombie004PoleVaulter and zombie.is_jumping:
 		flags |= Motion.Skill
+	elif zombie is Zombie015Dolphinrider:
+		flags |= int(zombie.is_jumping) * Motion.Skill | int(not zombie.is_ride) * Motion.Changed
 	elif zombie is Zombie006Paper and zombie.is_gasp:
 		flags |= Motion.Changed
 	elif zombie is Zombie022Ladder:
@@ -486,6 +560,20 @@ func _append_zombie_visual(data: PackedInt32Array, zombie: Zombie000Base) -> voi
 	var local := correct.position if correct != null else Vector2.ZERO # 身体校正节点真实偏移。
 	var flags := int(zombie.direction_x_root < 0) * ZV_ROOT_REVERSE | int(zombie.body.transform.x.x < 0) * ZV_BODY_REVERSE | int(zombie.is_hypno) * ZV_HYPNO # 各类独立朝向和阵营效果。
 	flags |= int(zombie.is_body_up_from_ground) * ZV_RISE
+	if zombie.curr_zombie_row_type == CharacterRegistry.ZombieRowType.Pool:
+		var swim := zombie.swim_box_component # 部分两栖僵尸入水时切换手臂等精灵。
+		if is_instance_valid(swim) and swim.body_change_swim != null:
+			var change := swim.body_change_swim # 原版入水前后要切换的贴图集合。
+			for path: NodePath in change.sprite_disappear:
+				var sprite := swim.get_node_or_null(path) as CanvasItem # 原版组件相对路径。
+				if sprite != null and not sprite.visible:
+					flags |= ZV_SWIM_BODY
+					break
+			for path: NodePath in change.sprite_appear:
+				var sprite := swim.get_node_or_null(path) as CanvasItem # 任一已切换的贴图证明真实状态。
+				if sprite != null and sprite.visible:
+					flags |= ZV_SWIM_BODY
+					break
 	flags |= int(is_instance_valid(zombie.butter_splat) and zombie.butter_splat.visible) * ZV_BUTTER
 	flags |= int(zombie.influence_speed_factors.get(Character000Base.E_Influence_Speed_Factor.IceFreezeSpeed, 1.0) == 0.0) * ZV_FROZEN
 	var player: AnimationPlayer # 舞王与雪橇直接使用播放器而非动画树。
@@ -529,8 +617,9 @@ func _match_special_player(player: AnimationPlayer, clip: int, time: float, rate
 	player.speed_scale = rate
 
 
-## 根据 [param data] 中 [param offset] 处的附属记录重现 [param zombie] 的纯视觉状态，禁止运行攻击和位移逻辑。
-func _apply_zombie_visual(zombie: Zombie000Base, data: PackedInt32Array, offset: int) -> void:
+## 根据 [param data] 中 [param offset] 处的附属记录重现 [param zombie] 的纯视觉状态，禁止运行攻击和位移逻辑。[br]
+## [param final_frame] 为暂停、结算精确同步；[param new_interval] 仅正常新时刻开始一次插值。
+func _apply_zombie_visual(zombie: Zombie000Base, data: PackedInt32Array, offset: int, final_frame: bool, new_interval: bool) -> void:
 	if zombie.zombie_type != data[offset + Slot.TYPE]:
 		return
 	var flags := data[offset + Slot.ARMOR] # 专属视觉状态位。
@@ -543,9 +632,31 @@ func _apply_zombie_visual(zombie: Zombie000Base, data: PackedInt32Array, offset:
 	if signf(zombie.body.transform.x.x) != body_direction:
 		zombie.body.scale.x = absf(zombie.body.scale.x) * body_direction
 	zombie.body.position = Vector2(data[offset + Slot.X], data[offset + Slot.Y]) / PRECISION
+	var swim_body := bool(flags & ZV_SWIM_BODY) # 真实入水精灵切换，不启用客机泳池碰撞。
+	var swim := zombie.swim_box_component # 某些僵尸没有水中特殊贴图。
+	if is_instance_valid(swim) and swim.body_change_swim != null and bool(zombie.get_meta(&"lan_swim_body", false)) != swim_body:
+		zombie.set_meta(&"lan_swim_body", swim_body)
+		for path: NodePath in swim.body_change_swim.sprite_disappear:
+			var sprite := swim.get_node_or_null(path) as CanvasItem # 本地已注册的原版贴图。
+			if sprite != null:
+				sprite.visible = not swim_body
+		for path: NodePath in swim.body_change_swim.sprite_appear:
+			var sprite := swim.get_node_or_null(path) as CanvasItem # 本地已注册的原版贴图。
+			if sprite != null:
+				sprite.visible = swim_body
 	var correct := zombie.get_node_or_null("Body/BodyCorrect") as Node2D # 跳跳、蹦极和小鬼的局部偏移。
 	if correct != null:
-		correct.position = Vector2(data[offset + Slot.HP], data[offset + Slot.MAX_HP]) / PRECISION
+		var sample := Vector2(data[offset + Slot.HP], data[offset + Slot.MAX_HP]) / PRECISION # 房主实际身体偏移，跳跃不预测伤害或落点。
+		if zombie is Zombie019Pogo:
+			# 此兵种的身体高度来自房主补间，每个渲染帧与根位置用同一比例插值，不能按15Hz快照直接跳变。
+			if final_frame or not zombie.has_meta(&"lan_pogo_target"):
+				correct.position = sample
+				zombie.set_meta(&"lan_pogo_origin", sample)
+			elif new_interval:
+				zombie.set_meta(&"lan_pogo_origin", correct.position)
+			zombie.set_meta(&"lan_pogo_target", sample)
+		else:
+			correct.position = sample
 	zombie.body.set_other_color(BodyCharacter.E_ChangeColors.HypnoColor, Color(1, 0.5, 1) if flags & ZV_HYPNO else Color.WHITE)
 	if flags & ZV_FROZEN:
 		zombie.body.set_other_color(BodyCharacter.E_ChangeColors.IceColor, Color(0.5, 1, 1))
@@ -632,14 +743,14 @@ func _append(data: PackedInt32Array, entity: Node2D, kind: Kind, type_id: int, l
 			roundi(entity.global_position.y * PRECISION), lane, hp, max_hp, armor, action, shield, rate, stride, shadow_y]))
 
 
-## 从 [param tree] 读取当前走路循环。普通僵尸的两种步态位于嵌套状态机，技能和攻击返回空。
+## 从 [param tree] 读取当前走路或跳跳连续弹跳循环。普通僵尸的两种步态位于嵌套状态机，非连续技能和攻击返回空。
 static func _walk_cycle(tree: AnimationTree) -> AnimationNodeStateMachinePlayback:
 	var state := tree.get("parameters/StateMachine/playback") as AnimationNodeStateMachinePlayback # 当前兵种的主状态机。
 	if state == null:
 		return null
 	if state.get_current_node() == &"Walk":
 		state = tree.get("parameters/StateMachine/Walk/playback") as AnimationNodeStateMachinePlayback
-	if state == null or (state.get_current_node() != &"run" and not String(state.get_current_node()).to_lower().contains("walk")):
+	if state == null or (state.get_current_node() not in [&"run", &"Zombie_pogo_pogo"] and not String(state.get_current_node()).to_lower().contains("walk")):
 		return null
 	return state
 
@@ -665,6 +776,8 @@ func _match_stride(zombie: Zombie000Base, data: PackedInt32Array, offset: int) -
 	var rate := data[offset + Slot.RATE] / 1000.0 # 基准速度，零表示冻结。
 	var stride := data[offset + Slot.STRIDE] # 房主当前循环毫秒位置。
 	var playback := _walk_cycle(tree) # 切换状态时不跨动画比较时间。
+	if zombie is Zombie019Pogo and playback != null and (playback.get_current_node() == &"Zombie_pogo_pogo") != bool(flags & Motion.Skill):
+		playback = null # 失杆时等待原状态机完成切换，避免用步行相位校正弹跳或反之。
 	if rate > 0.0 and stride >= 0 and playback != null:
 		var length := playback.get_current_length() # 走路循环长度，单位为秒。
 		var inner := _walk_multiplier(tree, playback) # 子树的时间轴以实际动画秒数计量。
@@ -696,6 +809,7 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 	_origins.clear()
 	_field.reset_plant_views()
 	_field.ice_view_ranges.clear()
+	var fog_x := INF # 有雾地图才随快照发送真实雾层位置。
 	var step := stamp - _stamp # 同一战斗时间可能收到多次操作确认，不重置飞行时间。
 	if step > 0.0 or final_frame:
 		_interval = clampf(step, 1.0 / 60.0, 0.1 * _match_speed)
@@ -707,11 +821,15 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 		var id := data[offset + Slot.ID]
 		if data[offset + Slot.KIND] == Kind.CellState:
 			var index := _plant_index(data, offset) # 地形记录不进入实体镜像。
-			_field.mirror_cell_state(index, data[offset + Slot.HP], data[offset + Slot.ACTION] != 0, data[offset + Slot.SHIELD])
+			_field.mirror_cell_state(index, data[offset + Slot.HP], data[offset + Slot.ACTION] != 0, data[offset + Slot.SHIELD],
+				data[offset + Slot.TYPE], data[offset + Slot.X] / PRECISION, data[offset + Slot.Y] / PRECISION, data[offset + Slot.RATE] / PRECISION)
+			continue
+		if data[offset + Slot.KIND] == Kind.FogState:
+			fog_x = data[offset + Slot.X] / PRECISION
 			continue
 		if data[offset + Slot.KIND] == Kind.ZombieVisual:
 			if _views.has(id) and _views[id] is Zombie000Base:
-				_apply_zombie_visual(_views[id], data, offset)
+				_apply_zombie_visual(_views[id], data, offset, final_frame, step > 0.0)
 			continue
 		if data[offset + Slot.KIND] == Kind.IceRoad:
 			var lane := data[offset + Slot.LANE] # 客机雪橇预览仅查询该行真实冰道范围。
@@ -722,7 +840,7 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 		var target := point(data, offset) # 当前主机位置。
 		if not _views.has(id) or not is_instance_valid(_views[id]):
 			# 只为首次看到的实体实例化本地视觉节点。
-			var view := _create_view(data[offset + Slot.KIND], data[offset + Slot.TYPE], data[offset + Slot.LANE], data[offset + Slot.HP] if data[offset + Slot.KIND] == Kind.Sunlight else 0)
+			var view := _create_view(data[offset + Slot.KIND], data[offset + Slot.TYPE], data[offset + Slot.LANE], data[offset + Slot.HP] if data[offset + Slot.KIND] == Kind.Sunlight else 0, data[offset + Slot.HP] if data[offset + Slot.KIND] == Kind.MagnetIron else -1)
 			if view == null:
 				continue
 			_views[id] = view
@@ -731,8 +849,12 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 			_mirror_plant(_views[id], data, offset)
 		_targets[id] = target
 		_update_view(_views[id], data, offset)
-		if final_frame or _views[id].global_position.distance_to(target) > 100.0:
+		if final_frame or (_views[id].global_position.distance_to(target) > 100.0 and data[offset + Slot.KIND] != Kind.MagnetIron):
 			_views[id].global_position = target
+		if data[offset + Slot.KIND] == Kind.MagnetIron:
+			# 铁器沿用权威真实吸引位置的逐帧插值，不再生成本地拾取或碎裂。
+			_views[id].global_rotation = data[offset + Slot.MAX_HP] / 1000.0
+			_views[id].global_scale = Vector2(data[offset + Slot.ARMOR], data[offset + Slot.ACTION]) / 1000.0
 		if data[offset + Slot.KIND] == Kind.Impact:
 			_views[id].z_index = clampi(data[offset + Slot.HP], -4096, 4095) # 弹着粒子沿用命中层。
 			if data[offset + Slot.TYPE] == BulletRegistry.BulletType.Bullet1002BowlingBomb:
@@ -769,11 +891,13 @@ func display(data: PackedInt32Array, final_frame: bool, stamp: float) -> void:
 				_views[id].queue_free()
 			_views.erase(id)
 			_velocity.erase(id)
+	if is_finite(fog_x) and is_instance_valid(_field.background_manager.fog):
+		_field.background_manager.fog._set_fog_x(fog_x) # 此时灯笼草已镜像到正确位置。
 
 
 ## 根据 [param data] 的 [param offset] 处原始格子列号返回统一草坪数组索引。
 func _plant_index(data: PackedInt32Array, offset: int) -> Vector2i:
-	var column := _field.plant_cell_manager.row_col.y - 1 - data[offset + Slot.ARMOR] # 场景从右向左，真实数组从左向右。
+	var column := data[offset + Slot.ARMOR] # 双端使用原版初始化后的真实列编号。
 	return Vector2i(data[offset + Slot.LANE], column)
 
 
@@ -818,6 +942,11 @@ func interpolate(delta: float) -> void:
 				var limit := absf(travel) * 0.2 # 修正不超过正常步长的两成，避免倒退和停顿。
 				pos.x = next_x + clampf(drift * minf(dt * 10.0, 1.0), -limit, limit)
 			_views[id].global_position = pos
+			if _views[id] is Zombie019Pogo and _views[id].has_meta(&"lan_pogo_target"):
+				var pogo := _views[id] as Zombie019Pogo # 身体和根位移对应同一对权威快照，避免上下跳动卡顿。
+				var origin: Vector2 = pogo.get_meta(&"lan_pogo_origin")
+				var target: Vector2 = pogo.get_meta(&"lan_pogo_target")
+				pogo.body_correct.position = origin.lerp(target, fraction)
 			if _views[id].has_meta(&"lan_angle"):
 				var flight := _views[id] # 弹头沿相邻快照运动，影子固定在房主地面而非随着弹头上下抖动。
 				flight.get_node("BulletShadow").global_position.y = float(flight.get_meta(&"lan_ground"))
@@ -827,8 +956,9 @@ func interpolate(delta: float) -> void:
 					flight.get_node("Body/BodyCorrect").rotation = lerp_angle(flight.get_meta(&"lan_roll_start"), flight.get_meta(&"lan_roll"), fraction)
 
 
-## 按 [param kind] 和 [param type_id] 创建 [param lane] 对应的无战斗能力表现，未知类型返回 null。
-func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0) -> Node2D:
+## 按 [param kind] 和 [param type_id] 创建 [param lane] 对应的无战斗能力表现，未知类型返回 null。[br]
+## [param sun_visual_value] 为原太阳尺寸，[param magnet_stage] 为磁吸铁器原耐久美术阶段。
+func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0, magnet_stage: int = -1) -> Node2D:
 	# 只从阶段支持的本地角色白名单和固定资源中实例化。
 	var view: Node2D
 	match kind:
@@ -866,9 +996,20 @@ func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0)
 			view = resource.instantiate()
 			view.set_script(null)
 			view.get_node("Button").free() # 客机点击由联机操作层处理，不调用单机银行。
+		Kind.Splash:
+			view = SceneRegistry.SPLASH.instantiate()
+			view.set_script(null) # 不单独播放入水音效或启动第二套事件逻辑。
 		Kind.Mower:
-			view = MOWER_SCENE.instantiate()
+			if not MOWER_SCENES.has(type_id):
+				return null
+			view = MOWER_SCENES[type_id].instantiate()
 			view.lane = lane
+			_prepare_animation(view) # 去除吸入结束等会修改本地逻辑的方法轨道。
+		Kind.MagnetIron:
+			view = _magnet_iron_visual(type_id, magnet_stage)
+			if view == null:
+				return null
+			view.set_meta(&"lan_magnet_source_type", type_id) # 实际铁器身份，仅供展示。
 		Kind.PlacedLadder:
 			# 与梯子场景内的精灵偏移和比例保持相同。
 			var ladder := Sprite2D.new()
@@ -891,6 +1032,8 @@ func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0)
 		_prepare_animation(view)
 		if view is Zombie000Base:
 			view.set_meta(&"lan_mirror", true) # 特殊展示动作由房主播放器记录驱动。
+			if lane >= 0 and lane < _field.zombie_manager.all_zombie_rows.size():
+				view.curr_zombie_row_type = _field.zombie_manager.all_zombie_rows[lane].zombie_row_type
 	# 展示角色沿用动画，禁止检测区触发实际伤害、进屋或小推车。
 	for area: Area2D in view.find_children("*", "Area2D", true, false):
 		area.monitoring = false
@@ -904,13 +1047,19 @@ func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0)
 		if view is Zombie000Base:
 			view.set_process(false) # 冰车、矿工、气球和投篮车的本机 _process 不得运行战斗逻辑。
 			view.set_physics_process(false) # 特别阻止客机雪橇检查本地冰道并自损。
+			if view.body_change_on_pool != null:
+				view.zombie_row_type_both_body_update()
 			if view is Zombie013Zamboni:
 				view.ice_road.hide() # 冰车本体的初始冰道在客机不可扩展，实际道路由独立快照显示。
 		view.hp_component.visible = _show_plants if view is Plant000Base else _show_zombies
 		if view is Plant000Base:
-			var effect := SceneRegistry.PLANT_START_EFFECT.instantiate() as PlantStartEffect # 镜像粒子不播放种植音，避免对手或操作方重复听到。
+			var water := lane >= 0 and lane < _field.zombie_manager.all_zombie_rows.size() and _field.zombie_manager.all_zombie_rows[lane].zombie_row_type == CharacterRegistry.ZombieRowType.Pool # 原版泳池行使用水花粒子。
+			var effect := (SceneRegistry.PLANT_START_EFFECT_WATER if water else SceneRegistry.PLANT_START_EFFECT).instantiate() as PlantStartEffect # 镜像粒子不播放种植音。
 			effect.play_sound = false
 			view.body.add_child(effect)
+	elif kind == Kind.Splash:
+		view.z_index = lane * 50 + 45 if lane >= 0 else 300 # 水花覆盖入水角色或清洁车。
+		view.get_node("AnimLib").play("ALL_ANIMS")
 	elif kind == Kind.IceRoad:
 		view.z_index = 1 # 铺在草地之上而非植物或僵尸之上。
 	elif view is Sun:
@@ -918,6 +1067,8 @@ func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0)
 		view.z_index = 4002
 	elif kind == Kind.Coin:
 		view.z_index = 4001
+	elif kind == Kind.MagnetIron:
+		view.z_index = lane * 50 + 15 # 在磁力菇顶部描绘真实铁器，不覆盖前排行的僵尸。
 	elif view is LawnMover:
 		view.set_process(false)
 		view.z_index += 10
@@ -938,6 +1089,37 @@ func _create_view(kind: int, type_id: int, lane: int, sun_visual_value: int = 0)
 			carrier.get_node("BulletEffect").activate_bullet_effect()
 			carrier.queue_free()
 	return view
+
+
+## 从 [param source_type] 的本地原版场景提取磁力菇使用的隐藏铁器美术；[param stage] 表示磁吸前的防具损伤阶段。[br]
+## 先在未入树的模板还原受损纹理，再只复制铁器图形，绝不启用源僵尸或梯子的逻辑。
+static func _magnet_iron_visual(source_type: int, stage: int) -> Node2D:
+	var source: Node2D # 仅用于读取现有场景组件，不入树。
+	var original: IronNode # 单机 MagnetComponent 复制的同一个节点。
+	if source_type == 0:
+		source = SceneRegistry.LADDER.instantiate()
+		original = source.get_node_or_null("IronNode") as IronNode
+	elif LanDefenseRules.ZOMBIES.has(source_type):
+		source = CharacterRegistry.ZombieInfo[source_type][CharacterRegistry.ZombieInfoAttribute.ZombieScenes].instantiate()
+		var zombie := source as Zombie000Base # 已注册本地僵尸。
+		original = zombie.iron_node
+		if original is IronNodeArmor:
+			var stages := zombie.get_node("HpStageChangeComponent") as HpStageChangeComponent # 原美术阶段资源，与普通破甲共用。
+			var changes := stages.body_change_armor1 if zombie.iron_type == Zombie000Base.IronType.IronArmor1 else stages.body_change_armor2
+			for i: int in range(mini(stage + 1, changes.size())):
+				if changes[i] != null:
+					changes[i].update_body(stages, false) # 未入树、只改纹理和可见性，禁止掉落。
+	if not is_instance_valid(source):
+		return null
+	if not is_instance_valid(original):
+		source.free()
+		return null
+	original.preprocessing_be_magnet() # 复用单机铁器的受损纹理复制逻辑。
+	var visual := original.duplicate() as Node2D # 仅独立铁器，不附带源角色或攻击能力。
+	visual.set_script(null)
+	visual.show()
+	source.free()
+	return visual
 
 
 ## 从 [param type_id] 对应的单机弹丸取飞行图形或 [param impact] 命中特效。
@@ -974,7 +1156,7 @@ static func _pea_visual(type_id: int, impact: bool) -> Node2D:
 
 ## 为客机 [param view] 替换动画库。方法轨道可生成豌豆、投出小鬼或引爆植物，
 ## 展示实例仅播放属性轨道。只复制含方法轨道的动画，绝不修改共享资源。
-func _prepare_animation(view: Character000Base) -> void:
+func _prepare_animation(view: Node2D) -> void:
 	# 每个播放器独立替换引用，同类角色共用已经处理的动画。
 	for player: AnimationPlayer in view.find_children("*", "AnimationPlayer", true, false):
 		# 空字符串也可能是有效的默认动画库名。
@@ -1019,6 +1201,21 @@ func _sync_zombie_lane(zombie: Zombie000Base, lane: int) -> void:
 	if zombie.lane != lane:
 		zombie.lane = lane
 		zombie.z_index = lane * 50 + 30
+		if lane >= 0 and lane < _field.zombie_manager.all_zombie_rows.size():
+			zombie.curr_zombie_row_type = _field.zombie_manager.all_zombie_rows[lane].zombie_row_type
+			if zombie.body_change_on_pool != null:
+				zombie.zombie_row_type_both_body_update()
+
+
+## 在展示 [param zombie] 上记录权威铁器已吸走，隐藏原道具和掉落节点但不调用战斗失杆、移动或攻击接口。
+static func _apply_magnet_taken(zombie: Zombie000Base) -> void:
+	if zombie.has_meta(&"lan_magnet_kind") or not is_instance_valid(zombie.iron_node):
+		return
+	zombie.set_meta(&"lan_magnet_kind", zombie.iron_type) # 保存原一类、二类或铁器道具身份，供后续破甲/死亡表现判断。
+	zombie.iron_node.is_be_magnet = true
+	zombie.iron_node.preprocessing_be_magnet()
+	zombie.iron_node.hide()
+	zombie.iron_type = Zombie000Base.IronType.Null
 
 
 ## 根据 [param data] 中 [param offset] 处的生命值与动作标记校正 [param view]，不调用伤害接口。
@@ -1053,16 +1250,28 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 		view.set_meta(&"lan_bitten", bitten)
 	if view is Zombie000Base:
 		_sync_zombie_lane(view, data[offset + Slot.LANE])
-		var total := data[offset + Slot.HP] # 包含护具，只在真实扣血时播放单机闪白。
-		if total < int(view.get_meta(&"lan_hp", total)):
+		var total := data[offset + Slot.HP] # 包含护具，只在真实攻击扣血时播放单机闪白。
+		var armor := data[offset + Slot.ARMOR] # 一级防具耐久。
+		var shield := data[offset + Slot.SHIELD] # 二级防具耐久。
+		var health := total - armor - shield # 扣除两种防具后的本体血量。
+		var newly_taken := bool(flags & Motion.MagnetTaken) and not view.has_meta(&"lan_magnet_kind") # 首次磁吸不能假装被子弹击破。
+		if newly_taken:
+			_apply_magnet_taken(view)
+		var magnet_kind := int(view.get_meta(&"lan_magnet_kind", Zombie000Base.IronType.Null)) # 原被磁吸的对应防具种类。
+		# 磁吸与真实攻击同帧发生时，仍保留本体或其他护具实际受伤的闪白。
+		var real_hit := health < int(view.get_meta(&"lan_body_hp", health)) \
+			or (magnet_kind != Zombie000Base.IronType.IronArmor1 and armor < int(view.get_meta(&"lan_armor_hp", armor))) \
+			or (magnet_kind != Zombie000Base.IronType.IronArmor2 and shield < int(view.get_meta(&"lan_shield_hp", shield)))
+		if total < int(view.get_meta(&"lan_hp", total)) and (not newly_taken or real_hit):
 			view.body.body_light()
 		view.set_meta(&"lan_hp", total)
+		view.set_meta(&"lan_body_hp", health)
+		view.set_meta(&"lan_armor_hp", armor)
+		view.set_meta(&"lan_shield_hp", shield)
 		view.is_attack = active
+		view.is_swimming = bool(flags & 128)
 		_match_stride(view, data, offset)
 		# 维护头盔和身体受损外观，伤害只由主机快照决定。
-		var armor := data[offset + Slot.ARMOR]
-		var shield := data[offset + Slot.SHIELD] # 二类护具与头盔分开更新。
-		var health := data[offset + Slot.HP] - armor - shield # 扣除两种防具后的本体血量。
 		if _show_zombies:
 			var hp := view.hp_component as HpComponentZombie # 与房主一样分开显示本体和两类护具。
 			_health_value(hp.progress_bar_hp, hp.label_hp, health, hp.max_hp)
@@ -1071,13 +1280,17 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 			_health_value(hp.progress_bar_hp_armor_1, hp.label_hp_armor_1, armor, hp.max_hp_armor1)
 			_health_value(hp.progress_bar_hp_armor_2, hp.label_hp_armor_2, shield, hp.max_hp_armor2)
 		view.hp_stage_change_component.judge_body_change(health)
-		view.hp_stage_change_component.judge_body_change_armor(armor, health)
-		view.hp_stage_change_component.judge_body_change_armor(shield, health, true, false)
+		# 只禁止已经被磁力菇取走的对应防具演出。
+		view.hp_stage_change_component.judge_body_change_armor(armor, health, true, true, magnet_kind != Zombie000Base.IronType.IronArmor1)
+		view.hp_stage_change_component.judge_body_change_armor(shield, health, true, false, magnet_kind != Zombie000Base.IronType.IronArmor2)
 		view.body.set_other_color(BodyCharacter.E_ChangeColors.IceColor, Color(0.5, 1, 1) if flags & Motion.Slow else Color.WHITE)
 		if view is Zombie006Paper:
 			view.is_gasp = changed
 		elif view is Zombie004PoleVaulter:
 			view.is_jumping = skill
+		elif view is Zombie015Dolphinrider:
+			view.is_jumping = skill
+			view.is_ride = not changed
 		elif view is Zombie022Ladder:
 			view.is_place_ladder = skill
 			view.is_drop_ladder = changed
@@ -1160,9 +1373,14 @@ func _update_view(view: Node2D, data: PackedInt32Array, offset: int) -> void:
 	elif data[offset + Slot.KIND] == Kind.IceRoad:
 		var strip := view.get_node("TextureRect") as TextureRect # 冰道宽度随房主行进和清除变化。
 		strip.size.x = data[offset + Slot.HP] / PRECISION
-	elif view is LawnMover and active and not view.is_moving:
-		view.is_moving = true
-		view.animation_player.play("LawnMower_normal")
+	elif view is LawnMover:
+		var started: bool = active and not view.is_moving # 仅普通及屋顶清洁车首次启动播放动画。
+		view.is_moving = active
+		if view is PoolCleaner:
+			view.is_water = bool(flags & MOWER_WATER)
+			view.is_zombie = bool(flags & MOWER_SUCKING)
+		elif started:
+			view.animation_player.play("RoofCleaner" if view is RoofCleaner else "LawnMower_normal")
 
 
 ## 用 [param id] 隐藏战场上的进屋者，在单机房门遮罩内播放同一 [param type_id] 的行走演出。

@@ -14,7 +14,9 @@ func _init(plant_player_id: int, zombie_player_id: int, config: ClassicDefenseCo
 
 ## 返回当前对局的规则副本，供选卡界面或战场读取；修改副本不影响主机后续校验。
 func get_config() -> ClassicDefenseConfig:
-	return _config.duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as ClassicDefenseConfig
+	var snapshot := _config.duplicate_deep(Resource.DEEP_DUPLICATE_ALL) as ClassicDefenseConfig # 玩法参数及实际地图。
+	snapshot.map_id = _config.map_id
+	return snapshot
 
 
 ## 校验 [param faction] 提交的全部 [param decks]。僵尸方须一次提交三波，任一波无效都不能锁定。
@@ -55,10 +57,7 @@ func create_level_data() -> ResourceLevelData:
 	if not is_ready():
 		return null
 	# 不复制单机关卡资源，也不写入 Global.game_para 或触发切场景。
-	var level := ResourceLevelData.new()
-	level.game_sences = MainSceneRegistry.MainScenes.MainGameFront
-	level.game_BG = ConstLevelData.GameBg.FrontDay
-	level.game_BGM = ConstLevelData.GameBGM.FrontDay
+	var level := _config.create_map_level_data()
 	level.game_round = 1
 	level.monster_mode = ConstLevelData.E_MonsterMode.Null
 	level.is_zombie_mode = false

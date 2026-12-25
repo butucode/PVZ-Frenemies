@@ -12,6 +12,8 @@ class_name Zombie019Pogo
 
 ## 原弹跳动画的身体基准坐标；弹跳高度叠加在该位置。
 const POGO_BODY_POSITION := Vector2(-42.0, -129.0)
+## 大跳落点位于当前障碍中心后方约四分之一格，避免固定速度倍率越过下一株；单位为逻辑像素。
+const POGO_LANDING_CLEARANCE := 20.0
 ## 当前一轮弹跳补间，暂停、减速或失杆时跟随角色状态。
 var tween_pogo: Tween
 ## 单次弹跳的基础游戏秒数。
@@ -101,6 +103,8 @@ func pogo_start():
 	if character_init_type != E_CharacterInitType.IsNorm or not is_pogo or is_death or not is_inside_tree():
 		return
 	is_big_pogo = false
+	var jump_from := global_position.x # 大跳开始时的权威横坐标；普通弹跳仍由原移动组件行走。
+	var jump_to := jump_from # 只越过当前检测到的一个障碍，非固定速度乘时长。
 	if _has_pogo_obstacle():
 		pogo_time_on_plant += 1
 		if pogo_time_on_plant > 2:
@@ -109,7 +113,9 @@ func pogo_start():
 				loss_iron_item()
 				return
 			is_big_pogo = true
-			move_component.update_only_move_speed(4)
+			# 大跳由与竖直弹跳相同的时钟推进，减速只延长耗时而不改变落点。
+			jump_to = detect_component_pogo.enemy_can_be_attacked.global_position.x - direction_x_root * POGO_LANDING_CLEARANCE
+			move_component.update_only_move_speed(0)
 			pogo_y = pogo_y_defalut * 2
 		else:
 			move_component.update_only_move_speed(0)
@@ -124,9 +130,20 @@ func pogo_start():
 	body_correct.position = POGO_BODY_POSITION
 	tween_pogo = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_BOUND)
 	tween_pogo.set_speed_scale(speed_scale_pogo)
-	tween_pogo.tween_property(body_correct, ^"position:y", POGO_BODY_POSITION.y - pogo_y, time_pogo_once * 2.0 / 5.0).set_ease(Tween.EASE_OUT)
-	tween_pogo.tween_property(body_correct, ^"position:y", POGO_BODY_POSITION.y, time_pogo_once * 3.0 / 5.0).set_ease(Tween.EASE_IN)
+	tween_pogo.tween_method(_pogo_step.bind(jump_from, jump_to), 0.0, 1.0, time_pogo_once)
 	tween_pogo.tween_callback(pogo_start)
+
+
+## 按 [param progress] 当前弹跳进度（0至1）更新实际身体高度；大跳同步从 [param jump_from] 移动至 [param jump_to]。[br]
+## 保留原上升40%、下降60%的节奏，并沿用移动组件的屋顶斜面校正；客机不执行此补间。
+func _pogo_step(progress: float, jump_from: float, jump_to: float) -> void:
+	var lift := progress / 0.4 if progress <= 0.4 else (1.0 - progress) / 0.6 # 原弹跳的相对高度。
+	body_correct.position.y = POGO_BODY_POSITION.y - pogo_y * lift
+	if is_big_pogo:
+		var next_x := lerpf(jump_from, jump_to, progress) # 同一次跳跃精确到达指定落点，不因帧率或冰减速超越目标。
+		var move_x := global_position.x - next_x # 与正常速度移动组件一致的横向位移符号。
+		global_position.x = next_x
+		move_component.move_y_correct(move_x)
 
 
 ## 更新 [param speed_factor_product] 后同步修改弹跳补间速度；零倍率含冻结、停滞。

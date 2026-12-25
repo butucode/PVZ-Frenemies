@@ -96,17 +96,19 @@ func get_all_body_change()->Array[ZombieDropBase]:
 #region 防具body变化
 ## 防具血量变化判断,判断body是否需要变化
 ## curr_hp: 当前剩余血量
-func judge_body_change_armor(curr_hp_arm:int, _curr_hp:int, is_drop:bool=true, is_armor1:bool=true):
+## [param spawn_drop] 仅控制掉落演出，联机磁吸仍更新防具纹理和可见性。
+func judge_body_change_armor(curr_hp_arm:int, _curr_hp:int, is_drop:bool=true, is_armor1:bool=true, spawn_drop:bool=true):
 	## 角色不存在  or 不掉落
 	if not is_instance_valid(owner_character) or not is_drop:
 		return
 
 	if is_armor1:
-		curr_hp_armor1_stage = update_hp_armor_stage(curr_hp_arm, curr_hp_armor1_stage, boundary_value_hp_armor1, body_change_armor1)
+		curr_hp_armor1_stage = update_hp_armor_stage(curr_hp_arm, curr_hp_armor1_stage, boundary_value_hp_armor1, body_change_armor1, spawn_drop)
 	else:
-		curr_hp_armor2_stage = update_hp_armor_stage(curr_hp_arm, curr_hp_armor2_stage, boundary_value_hp_armor2, body_change_armor2)
+		curr_hp_armor2_stage = update_hp_armor_stage(curr_hp_arm, curr_hp_armor2_stage, boundary_value_hp_armor2, body_change_armor2, spawn_drop)
 
-func update_hp_armor_stage(curr_hp_arm:int, curr_hp_armor_stage:int, boundary_value_hp_armor:Array[int], body_change_armor:Array[ResourceBodyChange]):
+## 按耐久阈值改变防具阶段；[param spawn_drop] 为假时仅改变外观。
+func update_hp_armor_stage(curr_hp_arm:int, curr_hp_armor_stage:int, boundary_value_hp_armor:Array[int], body_change_armor:Array[ResourceBodyChange], spawn_drop:bool=true):
 	## 最后血量状态
 	if curr_hp_armor_stage == boundary_value_hp_armor.size() - 1 :
 		return curr_hp_armor_stage
@@ -120,7 +122,7 @@ func update_hp_armor_stage(curr_hp_arm:int, curr_hp_armor_stage:int, boundary_va
 
 			if body_change_armor[i] == null:
 				continue
-			body_change_armor[i].update_body(self)
+			body_change_armor[i].update_body(self, spawn_drop)
 
 	return curr_hp_armor_stage
 #endregion
