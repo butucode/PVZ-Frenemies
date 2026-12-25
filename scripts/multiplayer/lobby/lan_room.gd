@@ -43,6 +43,8 @@ var match_speed: int = NORMAL_SPEED
 var phase: Phase = Phase.Offline
 ## 本机是否为正在监听的房主。
 var is_host: bool = false
+## 自动建房仅建立一个监听所有 IPv4 网卡的服务器；地址仍保存供高级连接参考。
+var automatic_host := false
 ## 本局房主监听的 IPv4 地址。
 var address: String = ""
 ## 当前连接的 UDP 端口。
@@ -110,9 +112,9 @@ static func is_valid_address(ip: String) -> bool:
 
 
 ## 使用 [param ip] 和 [param udp_port] 为 [param nickname] 建房或申请加入。[br]
-## [param host] 为真时仅监听所选网卡，最多接纳一名客机。返回空字符串表示已开始，
+## [param host] 为真时最多接纳一名客机；[param listen_all] 仅在自动建房时监听所有 IPv4 网卡。返回空字符串表示已开始，
 ## 客机仍需等待房主确认。立即失败时返回原因，不占用房间。
-func open_room(host: bool, ip: String, udp_port: int, nickname: String) -> String:
+func open_room(host: bool, ip: String, udp_port: int, nickname: String, listen_all: bool = false) -> String:
 	if phase != Phase.Offline:
 		return "请先离开当前房间。"
 	if not is_valid_address(ip):
@@ -124,7 +126,7 @@ func open_room(host: bool, ip: String, udp_port: int, nickname: String) -> Strin
 	# 只有底层创建成功后才交给房间接口轮询。
 	var peer := ENetMultiplayerPeer.new()
 	if host:
-		peer.set_bind_ip(ip)
+		peer.set_bind_ip("0.0.0.0" if listen_all else ip)
 		if peer.create_server(udp_port, 1) != OK:
 			return "建房失败，请检查本机地址或更换端口。"
 	elif peer.create_client(ip, udp_port) != OK:
@@ -133,6 +135,7 @@ func open_room(host: bool, ip: String, udp_port: int, nickname: String) -> Strin
 	address = ip
 	port = udp_port
 	is_host = host
+	automatic_host = host and listen_all
 	_nickname = _display_name(nickname)
 	if host:
 		host_name = _nickname
@@ -145,6 +148,15 @@ func open_room(host: bool, ip: String, udp_port: int, nickname: String) -> Strin
 	room_changed.emit()
 	return ""
 
+
+## 仅空闲的房主回答局域网发现请求，已占位或正在握手的房间不再展示。
+func discovery_info() -> Dictionary:
+	if not is_host or phase != Phase.Waiting or guest_id != 0 or _pending_id != 0:
+		return {}
+	return {
+		"nickname": host_name, "port": port, "protocol": PROTOCOL_VERSION,
+		"mode": str(mode_config.get_mode_id()), "mode_name": mode_config.display_name
+	} if mode_config != null else {}
 
 ## 将 [param nickname] 限定为单行游戏昵称，空白名称使用统一占位。
 func _display_name(nickname: String) -> String:
@@ -396,6 +408,7 @@ func _close() -> void:
 	_timeout.stop()
 	phase = Phase.Offline
 	is_host = false
+	automatic_host = false
 	# 脱离多人接口后仍需显式关闭 ENet，释放本地监听端口。
 	var peer := _api.multiplayer_peer
 	_api.multiplayer_peer = null

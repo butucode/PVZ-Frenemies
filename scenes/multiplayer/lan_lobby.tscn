@@ -12,6 +12,8 @@
 [ext_resource type="Texture2D" uid="uid://clby3d5uym1lh" path="res://assets/reanim/Zombie_head.png" id="10_zombie"]
 [ext_resource type="Texture2D" uid="uid://cbftqok26jk60" path="res://assets/reanim/Zombie_jaw.png" id="11_jaw"]
 
+[ext_resource type="Texture2D" path="res://assets/image/ui/ui_main_game_menu/UI_BG/combined_result_2.png" id="12_room_list"]
+
 [sub_resource type="StyleBoxTexture" id="Style_stone"]
 content_margin_left = 15.0
 content_margin_top = 4.0
@@ -36,6 +38,29 @@ corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxTexture" id="Style_browse_panel"]
+texture = ExtResource("12_room_list")
+region_rect = Rect2(15, 7, 325, 195)
+texture_margin_left = 38.0
+texture_margin_top = 38.0
+texture_margin_right = 38.0
+texture_margin_bottom = 34.0
+
+[sub_resource type="StyleBoxEmpty" id="Style_browse_list"]
+content_margin_left = 8.0
+content_margin_top = 5.0
+content_margin_right = 8.0
+content_margin_bottom = 5.0
+
+[sub_resource type="StyleBoxFlat" id="Style_browse_selected"]
+bg_color = Color(0.26, 0.26, 0.37, 1)
+border_width_bottom = 2
+border_color = Color(0.78, 0.84, 0.52, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_left = 4
+corner_radius_bottom_right = 4
 
 [sub_resource type="Theme" id="Theme_lobby"]
 default_font = ExtResource("4_font")
@@ -298,6 +323,158 @@ offset_bottom = 473.0
 alignment = 1
 max_length = 8
 select_all_on_focus = true
+
+[node name="Quick" type="Control" parent="Board/Setup"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+
+[node name="HostHint" type="Label" parent="Board/Setup/Quick"]
+layout_mode = 0
+offset_left = 56.0
+offset_top = 219.0
+offset_right = 360.0
+offset_bottom = 267.0
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+horizontal_alignment = 1
+vertical_alignment = 1
+text = "邀请好友一起对战"
+
+[node name="QuickHost" type="Button" parent="Board/Setup/Quick"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 100.0
+offset_top = 286.0
+offset_right = 318.0
+offset_bottom = 354.0
+mouse_default_cursor_shape = 2
+text = "创建房间"
+
+[node name="JoinHint" type="Label" parent="Board/Setup/Quick"]
+layout_mode = 0
+offset_left = 447.0
+offset_top = 219.0
+offset_right = 733.0
+offset_bottom = 267.0
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+horizontal_alignment = 1
+vertical_alignment = 1
+text = "寻找好友的房间"
+
+[node name="QuickJoin" type="Button" parent="Board/Setup/Quick"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 481.0
+offset_top = 286.0
+offset_right = 699.0
+offset_bottom = 354.0
+mouse_default_cursor_shape = 2
+text = "加入房间"
+
+[node name="Advanced" type="Button" parent="Board/Setup/Quick"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 303.0
+offset_top = 430.0
+offset_right = 497.0
+offset_bottom = 477.0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 18
+text = "高级连接"
+
+[node name="Browse" type="Control" parent="Board/Setup"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+
+[node name="BrowsePanel" type="Panel" parent="Board/Setup/Browse"]
+layout_mode = 0
+offset_left = 17.0
+offset_top = 160.0
+offset_right = 783.0
+offset_bottom = 431.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_browse_panel")
+
+[node name="BrowseTitle" type="Label" parent="Board/Setup/Browse"]
+layout_mode = 0
+offset_left = 82.0
+offset_top = 171.0
+offset_right = 718.0
+offset_bottom = 202.0
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.85, 0.52, 1)
+horizontal_alignment = 1
+text = "附近房间"
+
+[node name="RoomList" type="ItemList" parent="Board/Setup/Browse"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 62.0
+offset_top = 207.0
+offset_right = 738.0
+offset_bottom = 400.0
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(1, 0.96, 0.79, 1)
+theme_override_colors/font_selected_color = Color(0.77, 1, 0.6, 1)
+theme_override_constants/v_separation = 12
+theme_override_styles/panel = SubResource("Style_browse_list")
+theme_override_styles/selected = SubResource("Style_browse_selected")
+theme_override_styles/selected_focus = SubResource("Style_browse_selected")
+allow_reselect = true
+
+[node name="EmptyRooms" type="Label" parent="Board/Setup/Browse"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 100.0
+offset_top = 270.0
+offset_right = 700.0
+offset_bottom = 350.0
+mouse_filter = 2
+theme_override_font_sizes/font_size = 21
+theme_override_colors/font_color = Color(0.77, 0.73, 0.69, 1)
+horizontal_alignment = 1
+vertical_alignment = 1
+text = "正在寻找附近的房间…"
+
+[node name="BrowseRefresh" type="Button" parent="Board/Setup/Browse"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 94.0
+offset_top = 430.0
+offset_right = 288.0
+offset_bottom = 477.0
+mouse_default_cursor_shape = 2
+text = "刷新"
+
+[node name="BrowseAdvanced" type="Button" parent="Board/Setup/Browse"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 303.0
+offset_top = 430.0
+offset_right = 497.0
+offset_bottom = 477.0
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 18
+text = "高级连接"
+
+[node name="BrowseJoin" type="Button" parent="Board/Setup/Browse"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 512.0
+offset_top = 430.0
+offset_right = 706.0
+offset_bottom = 477.0
+mouse_default_cursor_shape = 2
+disabled = true
+text = "加入房间"
 
 [node name="Seats" type="Control" parent="Board"]
 visible = false

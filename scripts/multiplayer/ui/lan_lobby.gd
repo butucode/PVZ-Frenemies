@@ -25,6 +25,22 @@ var _battle: Node
 @onready var _host: Button = %Host
 ## 使用输入地址加入房间的按钮。
 @onready var _join: Button = %Join
+## 连接前的三种本地页面：快捷入口、房间发现和手动高级连接。
+enum ConnectionPage { Quick, Browse, Advanced }
+## 默认显示无需 IP 或端口知识的快捷入口。
+var _connection_page: ConnectionPage = ConnectionPage.Quick
+## 负责局域网发现的独立组件。
+const DISCOVERY := preload("res://scripts/multiplayer/lobby/lan_discovery.gd")
+## 当前页面拥有的发现组件。
+var _discovery: DISCOVERY
+## 自动发现失败不影响已建立的游戏服务器。
+var _discovery_unavailable := false
+## 房间列表。
+@onready var _room_list: ItemList = %RoomList
+## 加入房间按钮。
+@onready var _browse_join: Button = %BrowseJoin
+## 房间列表的选中标识，列表刷新时尽量保留。
+var _selected_room := ""
 ## 入房后展示地址、双方身份、准备状态和阵营的区域。
 @onready var _seats: Control = $Board/Seats
 ## 房间地址及端口，方便两台电脑核对。
@@ -87,12 +103,23 @@ var _leave_context := Vector3i(-1, -1, -1)
 func _ready() -> void:
 	$Board/Mode.text = _room.mode_config.display_name if _room.mode_config != null else "玩法配置缺失"
 	# 创建/加入均为首页的并列主操作，其余非破坏性入口维持普通配色。
-	for button: Button in [_host, _join]:
+	for button: Button in [_host, _join, %QuickHost, %QuickJoin, _browse_join]:
 		CAPTION.set_role(button, CAPTION.Role.Primary)
-	for button: Button in [_back, _options, _mode_button, _rules_button, %CopyAddress]:
+	for button: Button in [_back, _options, _mode_button, _rules_button, %CopyAddress, %Advanced, %BrowseRefresh, %BrowseAdvanced]:
 		CAPTION.set_role(button, CAPTION.Role.Secondary)
 	_port.text = str(LanRoom.DEFAULT_PORT)
 	_fill_addresses()
+	_discovery = DISCOVERY.new()
+	add_child(_discovery)
+	_discovery.rooms_changed.connect(_refresh_room_list)
+	%QuickHost.pressed.connect(_quick_host)
+	%QuickJoin.pressed.connect(_show_browse)
+	%Advanced.pressed.connect(_show_advanced)
+	%BrowseAdvanced.pressed.connect(_show_advanced)
+	%BrowseRefresh.pressed.connect(_show_browse)
+	_browse_join.pressed.connect(_join_discovered)
+	_room_list.item_selected.connect(_select_room)
+	_room_list.item_activated.connect(_activate_room)
 	_host.pressed.connect(_open.bind(true))
 	_join.pressed.connect(_open.bind(false))
 	_remote_ip.text_submitted.connect(_join_from_input)
@@ -515,23 +542,122 @@ func _exit_battle() -> void:
 
 ## 多网卡机器可手动选择监听地址，优先展示常见家庭网络，末尾保留同机双开选项。
 func _fill_addresses() -> void:
-	# 本机可能同时有有线、无线和虚拟网卡，保留每个不同的单播地址。
-	var addresses := PackedStringArray()
-	# 原始列表也包含 IPv6 和回环地址，本版本只展示 IPv4。
-	for ip: String in IP.get_local_addresses():
-		if not LanRoom.is_valid_address(ip) or ip.begins_with("127.") or addresses.has(ip):
-			continue
-		if ip.begins_with("192.168."):
-			addresses.insert(0, ip)
-		else:
-			addresses.append(ip)
-	# 仅回环可用时，用户仍能在一台电脑的两个进程中连接。
-	addresses.append("127.0.0.1")
-	# 选项元数据保存纯地址，界面说明不参与网络连接。
-	for ip: String in addresses:
-		_local_ip.add_item(ip + ("（同机）" if ip == "127.0.0.1" else ""))
-		_local_ip.set_item_metadata(_local_ip.item_count - 1, ip)
+	_local_ip.clear()
+	# 只展示去重 IPv4 网卡地址，并带上友好名称，原始地址保存在元数据。
+	for item: Dictionary in DISCOVERY.local_interfaces():
+		var title := str(item.ip) + " · " + str(item.name).left(12) # 与地址配套的网卡名称。
+		if item.virtual:
+			title += "（虚拟）"
+		elif item.rank == 2:
+			title += "（直连）"
+		_local_ip.add_item(title)
+		_local_ip.set_item_metadata(_local_ip.item_count - 1, item.ip)
+		_local_ip.set_item_tooltip(_local_ip.item_count - 1, "%s · %s" % [item.ip, item.name])
 	_local_ip.select(0)
+
+
+## 默认端口上创建唯一的 IPv4 服务器，不为各网卡重复创建房间。
+func _quick_host() -> void:
+	if _room.phase != LanRoom.Phase.Offline:
+		return
+	_fill_addresses()
+	var address: String = _local_ip.get_selected_metadata() # 显示一个便于手动连接的参考地址。
+	var error := _room.open_room(true, address, LanRoom.DEFAULT_PORT, Global.user_manager.curr_user_name, true) # 自动模式监听所有 IPv4。
+	if not error.is_empty():
+		_show_status(error, true)
+
+
+## 打开房间列表并重启一次搜索，离开时停止发现。
+func _show_browse() -> void:
+	if _room.phase != LanRoom.Phase.Offline:
+		return
+	_connection_page = ConnectionPage.Browse
+	_selected_room = ""
+	_room_list.clear()
+	_discovery.start_search()
+	_refresh()
+
+
+## 高级连接保留完整手动 IP、端口与同机测试。
+func _show_advanced() -> void:
+	if _room.phase != LanRoom.Phase.Offline:
+		return
+	_discovery.stop()
+	_connection_page = ConnectionPage.Advanced
+	_fill_addresses()
+	_refresh()
+
+
+## 选择 [param index] 对应的房间，之后仍需点击加入或双击。
+func _select_room(index: int) -> void:
+	_selected_room = str(_room_list.get_item_metadata(index))
+	_browse_join.disabled = _room.phase != LanRoom.Phase.Offline
+
+
+## 双击/确认选中 [param index] 的房间。
+func _activate_room(index: int) -> void:
+	_select_room(index)
+	_join_discovered()
+
+
+## 只使用发现包实际来源的 IPv4 地址及房间端口，入房仍执行现有权威握手。
+func _join_discovered() -> void:
+	if _room.phase != LanRoom.Phase.Offline:
+		return
+	for item: Dictionary in _discovery.get_rooms():
+		if item.id != _selected_room:
+			continue
+		_remote_ip.text = item.ip
+		_port.text = str(item.port)
+		var error := _room.open_room(false, item.ip, item.port, Global.user_manager.curr_user_name) # 启动原有连接流程。
+		if not error.is_empty():
+			_show_status(error, true)
+		return
+	_show_status("该房间已不可用，请刷新列表。", true)
+
+
+## 展示去重后的空闲房间，保留当前选中项；IP 仅放在悬停提示中。
+func _refresh_room_list() -> void:
+	_room_list.clear()
+	var selected := -1 # 元数据匹配刷新前的选择。
+	for item: Dictionary in _discovery.get_rooms():
+		var index := _room_list.add_item("%s 的房间    ·    %s    ·    1/2" % [item.nickname, item.mode_name]) # 当前房间列表位置。
+		_room_list.set_item_metadata(index, item.id)
+		_room_list.set_item_tooltip(index, "%s:%d" % [item.ip, item.port])
+		if item.id == _selected_room:
+			selected = index
+	if selected >= 0:
+		_room_list.select(selected)
+	else:
+		_selected_room = ""
+	%EmptyRooms.visible = _room_list.item_count == 0
+	_browse_join.disabled = selected < 0 or _room.phase != LanRoom.Phase.Offline
+	if _connection_page == ConnectionPage.Browse and _room.phase == LanRoom.Phase.Offline:
+		_show_status("找到 %d 个房间，选择后加入。" % _room_list.item_count if _room_list.item_count > 0 else "正在搜索附近房间…找不到时可使用高级连接。")
+
+
+## 更新发现套接字与连接前页面可见性，不影响已连接的对战节点。
+func _refresh_connection() -> void:
+	# 当前阶段与显示模式分别用于决定网络和页面状态。
+	var offline := _room.phase == LanRoom.Phase.Offline
+	var connecting := _room.phase == LanRoom.Phase.Connecting
+	if _room.is_host and _room.phase == LanRoom.Phase.Waiting:
+		if not _discovery.is_hosting():
+			_discovery_unavailable = not _discovery.start_host(_room.discovery_info, "" if _room.automatic_host else _room.address)
+	elif offline and _connection_page == ConnectionPage.Browse:
+		if not _discovery.is_searching():
+			_discovery.start_search()
+		_refresh_room_list()
+	else:
+		_discovery.stop()
+	var advanced := _connection_page == ConnectionPage.Advanced # 高级模式才展示手动控件。
+	$Board/Setup/Quick.visible = _connection_page == ConnectionPage.Quick
+	$Board/Setup/Browse.visible = _connection_page == ConnectionPage.Browse
+	for node_name: String in ["HostTitle", "LocalIP", "Host", "JoinTitle", "RemoteIP", "Join", "PortLabel", "Port"]:
+		_setup.get_node(node_name).visible = advanced
+	for button: Button in [%QuickHost, %QuickJoin, %Advanced, %BrowseRefresh, %BrowseAdvanced]:
+		button.disabled = connecting
+	_browse_join.disabled = connecting or _selected_room.is_empty()
 
 
 ## [param host] 决定读取本机网卡还是目标房主地址，校验错误留在当前页面。
@@ -570,7 +696,12 @@ func _toggle_ready() -> void:
 ## 尚未入房时返回主菜单或取消连接；已入房后任何离开入口均需二次确认。
 func _go_back() -> void:
 	if _room.phase == LanRoom.Phase.Offline:
-		get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.StartMenu])
+		if _connection_page != ConnectionPage.Quick:
+			_discovery.stop()
+			_connection_page = ConnectionPage.Quick
+			_refresh()
+		else:
+			get_tree().change_scene_to_file(Global.main_scene_registry.MainScenesMap[MainSceneRegistry.MainScenes.StartMenu])
 	elif _room.phase == LanRoom.Phase.Connecting:
 		_room.leave_room()
 	else:
@@ -650,6 +781,7 @@ func _refresh() -> void:
 				else "%s · %d倍" % [_room.mode_config.display_name, _room.match_speed]
 	if _console.visible and _options.disabled:
 		_close_console()
+	_refresh_connection()
 	_setup.visible = _room.phase == LanRoom.Phase.Offline or connecting
 	_seats.visible = not _setup.visible
 	_host.disabled = connecting
@@ -659,19 +791,21 @@ func _refresh() -> void:
 	_port.editable = not connecting
 	_ready_button.disabled = _room.phase != LanRoom.Phase.Waiting or _room.guest_id == 0
 	if _setup.visible:
-		_back.text = "取消连接" if connecting else "返回主菜单"
+		_back.text = "取消连接" if connecting else ("返回主菜单" if _connection_page == ConnectionPage.Quick else "返回")
 		if connecting and _room.checking_rules:
 			_show_status("已连接，正在核对双方的玩法配置…")
 		elif connecting:
 			_show_status("正在连接 %s:%d …" % [_room.address, _room.port])
 		elif not _room.notice.is_empty():
 			_show_status(_room.notice, true)
+		elif _connection_page == ConnectionPage.Browse:
+			_refresh_room_list()
 		else:
-			_show_status("两台电脑连接同一局域网，使用相同的端口。")
+			_show_status("正在搜索附近房间…找不到时可使用高级连接。" if _connection_page == ConnectionPage.Browse else ("请选择本机 IPv4 或输入房主地址。" if _connection_page == ConnectionPage.Advanced else "连接同一局域网即可创建或加入房间。"))
 		return
 
 	_back.text = "解散房间" if _room.is_host else "离开房间"
-	_endpoint.text = "房主 IP   %s     端口   %d" % [_room.address, _room.port]
+	_endpoint.text = ("备用连接  %s:%d" if _room.automatic_host else "房主 IP   %s     端口   %d") % [_room.address, _room.port]
 	# 把本机标记放在固定席位标题中，长昵称被截断时仍能分辨自己。
 	$Board/Seats/HostSeat.text = "房主（我）" if _room.is_host else "房主"
 	$Board/Seats/GuestSeat.text = "加入者" if _room.is_host else "加入者（我）"
@@ -692,7 +826,7 @@ func _refresh() -> void:
 	elif not _room.notice.is_empty():
 		_show_status(_room.notice)
 	elif _room.guest_id == 0:
-		_show_status("将上方的房主 IP 和端口告诉另一名玩家。")
+		_show_status("自动发现不可用，请使用上方 IP 和端口。" if _discovery_unavailable else "等待好友在附近房间列表中加入。")
 	elif confirmed:
 		_show_status("你已准备，正在等待对方。")
 	else:
